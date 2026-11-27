@@ -1,0 +1,8 @@
+  type: H2 # Your database type: H2, SQLite, MySQL
+  file: "storage.db" # for SQLite
+  connection: # for MySql connection
+    address: 'localhost'
+    port: 3306
+    database: 'hucznyenderchest'
+    user: 'root'
+    password: 'password'

@@ -1,0 +1,36 @@
+# Commands Settings
+commands:
+  bypass: "-odblokuj"
+  help: "pomoc"
+  migration: "migracja"
+  reload: "przeladuj"
+# Messages Settings
+messages:
+  help:
+    - ""
+    - "&7 &8» &e/aec &7pomoc &8- &fWyświetla tą wiadomość"
+    - "&7 &8» &e/aec &7migracja [stary format] [nowy format] &8- &fProsta migracja danych z różnymi bazami danych &8(H2, SQLite, MySQL)"
+    - "&7 &8» &e/aec &7przeladuj &8- &fPrzeładowuje konfiguracje &8(każde zmiany dot. baz danych wymagają restartu!)"
+    - ""
+  usage:
+    unknow-player: "&8» &7Ten gracz nie został znaleziony w bazie danych!"
+    unknow-argument: "&8» &7Nieznany argument. Wpisz &c/aec pomoc &7aby wyświetlić dostępne komendy."
+  database-not-loaded: "&8» &7Konfiguracja baza danych jest błędna, lub nie można połączyć się z wybranym serwerem."
+  blacklist: "&8» &7Nie możesz schować tego przedmiotu do enderchest."
+  reload: "&8» &7Pomyślnie przeładowano konfigurację pluginu &f&lHucznyEnderchest&r&7."
+  migration:
+    success: "&8» &7Migracja plików z formatu &c%previous% &7na &a%new% &7przebiegłą pomyślnie!"
+    failed: "&8» &7Podczas migracji coś poszło nie tak.. sprawdź konsolę po więcej informacji!"
+    usage: "&8» &7Poprawne użycie: &c/aec migracja [stary format] [nowy format]"
+    known-errors:
+      same_databases: "&8» &7Podano dwa te same typy baz danych!"
+      unknow: "&8» &7Podany rodzaj bazy danych &f{arg} &7nie został znaleziony!"
+  permission:
+    cant-see-others: "&8» &7Nie możesz modyfikować cudzych enderchestów."
+    cant-modify-others: "&8» &7Nie możesz modyfikować cudzych enderchestów."
+    cant-see-exempt: "&8» &7Nie możesz otwierać enderchest tego gracza."
+    cant-modify-exempt: "&8» &7Nie możesz modyfikować enderchest tego gracza."
+    cant-open: "&8» &7Nie posiadasz dostępu do tego enderchest."
+    cant-use-fast-command: "&8» &7Nie posiadasz odpowiednich uprawnień do komendy &f/enderchest&7."
+    cant-use-commands: "&8» &7Nie posiadasz odpowiednich uprawnień do użycia tej komendy."
+    cant-use-unlock: "&8» &7Nie posiadasz odpowiednich uprawnień do używania tej funkcji."

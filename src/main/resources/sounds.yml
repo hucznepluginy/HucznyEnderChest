@@ -1,0 +1,11 @@
+# to disable type ""
+# when you click on an enderchest which you dont have access to
+click-locked: "ENTITY_VILLAGER_NO"
+# when you open an enderchest menu
+open: "BLOCK_ENDER_CHEST_OPEN"
+# when you close an enderchest menu
+close: "BLOCK_ENDER_CHEST_CLOSE"
+# when you change the page to the next
+next: "BLOCK_NOTE_BLOCK_BELL"
+# when you change the page to the previous
+previous: "BLOCK_NOTE_BLOCK_BELL"

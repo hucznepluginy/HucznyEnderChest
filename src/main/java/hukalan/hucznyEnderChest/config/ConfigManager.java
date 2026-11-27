@@ -1,0 +1,681 @@
+package hukalan.hucznyEnderChest.config;
+
+import hukalan.hucznyEnderChest.Main;
+import hukalan.hucznyEnderChest.util.RangeUtil;
+import org.bukkit.Material;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
+
+import java.io.File;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+public class ConfigManager {
+
+    private final Main plugin;
+
+    private long switchCooldownMs;
+    private final Set<Material> blacklist = new HashSet<>();
+
+    private boolean listenToBlock;
+    private String langFileName;
+
+    // sounds (from sounds.yml)
+    private String soundClickLocked;
+    private String soundOpen;
+    private String soundClose;
+    private String soundNext;
+    private String soundPrevious;
+
+    // messages (from lang file)
+    private String cmdBypass;
+    private String cmdHelp;
+    private String cmdMigration;
+    private String cmdReload;
+
+    private List<String> msgHelp;
+    private String msgUnknowPlayer;
+    private String msgUnknowArgument;
+    private String msgDatabaseNotLoaded;
+    private String msgBlacklist;
+    private String msgReload;
+    private String msgMigrationSuccess;
+    private String msgMigrationFailed;
+    private String msgMigrationUsage;
+    private String msgMigrationSameDatabases;
+    private String msgMigrationUnknow;
+    private String msgCantSeeOthers;
+    private String msgCantModifyOthers;
+    private String msgCantSeeExempt;
+    private String msgCantModifyExempt;
+    private String msgCantOpen;
+    private String msgCantUseFastCommand;
+    private String msgCantUseCommands;
+    private String msgCantUseUnlock;
+
+    private ActionItemConfig selectorBackFirst;
+    private ActionItemConfig selectorBackDefault;
+    private ActionItemConfig selectorNextLast;
+    private ActionItemConfig selectorNextDefault;
+
+    private final List<SelectorPageConfig> selectorPages = new ArrayList<>();
+
+    private ActionItemConfig chestBackFirst;
+    private ActionItemConfig chestBackDefault;
+    private ActionItemConfig chestNextLast;
+    private ActionItemConfig chestNextDefault;
+    private ActionItemConfig chestMainMenu;
+
+    private String storageFull;
+    private String storageMid;
+    private String storageEmpty;
+
+    private final Map<Integer, EnderChestConfig> chestConfigs = new HashMap<>();
+
+    public ConfigManager(Main plugin) {
+        this.plugin = plugin;
+    }
+
+    public void load() {
+        plugin.reloadConfig();
+        FileConfiguration config = plugin.getConfig();
+
+        this.switchCooldownMs = config.getLong("protect.switch-cooldown", 250L);
+        this.blacklist.clear();
+        List<String> blList = config.getStringList("protect.blacklist");
+        for (String blName : blList) {
+            Material mat = Material.matchMaterial(blName.trim().toUpperCase());
+            if (mat != null) {
+                blacklist.add(mat);
+            }
+        }
+
+        this.listenToBlock = config.getBoolean("settings.listen-to-block", true);
+        this.langFileName = config.getString("settings.lang", "en.yml");
+
+        // Load sounds from sounds.yml
+        loadSounds();
+
+        // Load messages from lang file
+        loadLang();
+
+        // Load GUI config
+        loadPages(config);
+    }
+
+    private void loadSounds() {
+        File soundsFile = new File(plugin.getDataFolder(), "sounds.yml");
+        if (!soundsFile.exists()) {
+            plugin.saveResource("sounds.yml", false);
+        }
+        FileConfiguration soundsCfg = YamlConfiguration.loadConfiguration(soundsFile);
+
+        // Also load defaults from jar
+        InputStream defStream = plugin.getResource("sounds.yml");
+        if (defStream != null) {
+            YamlConfiguration defCfg = YamlConfiguration.loadConfiguration(new InputStreamReader(defStream, StandardCharsets.UTF_8));
+            soundsCfg.setDefaults(defCfg);
+        }
+
+        this.soundClickLocked = soundsCfg.getString("click-locked", "ENTITY_VILLAGER_NO");
+        this.soundOpen = soundsCfg.getString("open", "BLOCK_ENDER_CHEST_OPEN");
+        this.soundClose = soundsCfg.getString("close", "BLOCK_ENDER_CHEST_CLOSE");
+        this.soundNext = soundsCfg.getString("next", "BLOCK_NOTE_BLOCK_BELL");
+        this.soundPrevious = soundsCfg.getString("previous", "BLOCK_NOTE_BLOCK_BELL");
+    }
+
+    private void loadLang() {
+        // Ensure lang directory and files exist
+        File langDir = new File(plugin.getDataFolder(), "lang");
+        if (!langDir.exists()) {
+            langDir.mkdirs();
+        }
+
+        // Save default lang files if they don't exist
+        saveLangResource("lang/en.yml");
+        saveLangResource("lang/pl.yml");
+
+        // Load the selected language file
+        File langFile = new File(langDir, langFileName);
+        if (!langFile.exists()) {
+            plugin.getLogger().warning("Language file not found: " + langFileName + ", falling back to en.yml");
+            langFile = new File(langDir, "en.yml");
+            if (!langFile.exists()) {
+                saveLangResource("lang/en.yml");
+            }
+        }
+
+        FileConfiguration lang = YamlConfiguration.loadConfiguration(langFile);
+
+        // Load defaults from jar for the selected lang
+        InputStream defStream = plugin.getResource("lang/" + langFileName);
+        if (defStream != null) {
+            YamlConfiguration defCfg = YamlConfiguration.loadConfiguration(new InputStreamReader(defStream, StandardCharsets.UTF_8));
+            lang.setDefaults(defCfg);
+        }
+
+        // Commands settings from lang
+        this.cmdBypass = lang.getString("commands.bypass", "-unlock");
+        this.cmdHelp = lang.getString("commands.help", "help");
+        this.cmdMigration = lang.getString("commands.migration", "migration");
+        this.cmdReload = lang.getString("commands.reload", "reload");
+
+        // Messages from lang
+        this.msgHelp = lang.getStringList("messages.help");
+        this.msgUnknowPlayer = lang.getString("messages.usage.unknow-player", "§8» §7This player has not been found in the database!");
+        this.msgUnknowArgument = lang.getString("messages.usage.unknow-argument", "§8» §7Unknown argument. Type §c/aec help §7to see some more info.");
+        this.msgDatabaseNotLoaded = lang.getString("messages.database-not-loaded", "§8» §7Database is configured wrong, we cant access your enderchest, sorry.");
+        this.msgBlacklist = lang.getString("messages.blacklist", "§8» §7You can't put this item in the enderchest.");
+        this.msgReload = lang.getString("messages.reload", "§8» §7Successfully reloaded the plugin §f§lHucznyEnderchest§r§7.");
+
+        this.msgMigrationSuccess = lang.getString("messages.migration.success", "§8» §7Successfully migrated files from §c%previous% format §7to §a%new% format");
+        this.msgMigrationFailed = lang.getString("messages.migration.failed", "§8» §7While doing the migration something went wrong.. check the console for more info!");
+        this.msgMigrationUsage = lang.getString("messages.migration.usage", "§8» §7Correct usage: §c/aec migration [old format] [new format]");
+
+        String sameDb = lang.getString("messages.migration.known-errors.same_databases");
+        if (sameDb == null) sameDb = lang.getString("messages.migration.known-errors.same-database", "§8» §7The database formats you typed as §cold §7and §cnew §7are §cthe same§7!");
+        this.msgMigrationSameDatabases = sameDb;
+
+        this.msgMigrationUnknow = lang.getString("messages.migration.known-errors.unknow", "§8» §7The database format you typed §f{arg} §7has not been found!");
+
+        this.msgCantSeeOthers = lang.getString("messages.permission.cant-see-others", "§8» §7You can't open enderchests that aren't yours.");
+        this.msgCantModifyOthers = lang.getString("messages.permission.cant-modify-others", "§8» §7You can't modify enderchests that aren't yours.");
+        this.msgCantSeeExempt = lang.getString("messages.permission.cant-see-exempt", "§8» §7You can't open this player's enderchests.");
+        this.msgCantModifyExempt = lang.getString("messages.permission.cant-modify-exempt", "§8» §7You can't modify this player's enderchests.");
+        this.msgCantOpen = lang.getString("messages.permission.cant-open", "§8» §7You don't have access to this enderchest.");
+        this.msgCantUseFastCommand = lang.getString("messages.permission.cant-use-fast-command", "§8» §7You don't have access to use the §f/enderchest §7command.");
+        this.msgCantUseCommands = lang.getString("messages.permission.cant-use-commands", "§8» §7You don't have access to use this command.");
+        this.msgCantUseUnlock = lang.getString("messages.permission.cant-use-unlock", "§8» §7You don't have access to use this function.");
+    }
+
+    private void saveLangResource(String resourcePath) {
+        File file = new File(plugin.getDataFolder(), resourcePath);
+        if (!file.exists()) {
+            plugin.saveResource(resourcePath, false);
+        }
+    }
+
+    private void loadPages(FileConfiguration config) {
+        this.selectorBackFirst = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.back.first"), Material.BARRIER, "&cThis is the first page!");
+        this.selectorBackDefault = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.back.default"), Material.ARROW, "&cPrevious page!");
+        this.selectorNextLast = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.next.last"), Material.BARRIER, "&cThis is the last page!");
+        this.selectorNextDefault = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.next.default"), Material.ARROW, "&aNext page!");
+
+        this.selectorPages.clear();
+        List<?> rawPagesList = config.getList("pages.selector.pages");
+        if (rawPagesList != null) {
+            for (int i = 0; i < rawPagesList.size(); i++) {
+                Object entry = rawPagesList.get(i);
+                if (entry instanceof Map<?, ?> pageMap) {
+                    if (pageMap.get("title") == null && pageMap.get("page") instanceof Map<?, ?> inner) {
+                        pageMap = inner;
+                    }
+                    String title = pageMap.get("title") != null ? pageMap.get("title").toString() : "§8Enderchest Page (#" + (i + 1) + ")";
+                    int size = 3;
+                    if (pageMap.get("size") != null) {
+                        try {
+                            size = Integer.parseInt(pageMap.get("size").toString());
+                        } catch (NumberFormatException ignored) {}
+                    }
+
+                    Map<Integer, String> actionSlots = new HashMap<>();
+                    Map<Integer, Material> decorationSlots = new HashMap<>();
+                    Map<Integer, Integer> enderchestSlots = new HashMap<>();
+
+                    Object rawSlots = pageMap.get("slots");
+                    if (rawSlots instanceof ConfigurationSection cs) {
+                        rawSlots = cs.getValues(false);
+                    }
+                    if (rawSlots instanceof Map<?, ?> slotsMap) {
+                        parseActionSlots(slotsMap.get("actions"), actionSlots);
+
+                        Object rawDeco = slotsMap.get("decoration");
+                        if (rawDeco == null) rawDeco = slotsMap.get("decorations");
+                        parseDecorationSlots(rawDeco, decorationSlots);
+
+                        parseEnderchestSlots(slotsMap.get("enderchests"), enderchestSlots);
+                    }
+
+                    this.selectorPages.add(new SelectorPageConfig(i, title, size, actionSlots, decorationSlots, enderchestSlots));
+                }
+            }
+        }
+
+        this.chestBackFirst = ActionItemConfig.fromSection(config.getConfigurationSection("pages.enderchests.actions.back.first"), Material.BARRIER, "&cThis is the first page!");
+        this.chestBackDefault = ActionItemConfig.fromSection(config.getConfigurationSection("pages.enderchests.actions.back.default"), Material.ARROW, "&cPrevious page!");
+
+        ConfigurationSection nextLastSec = config.getConfigurationSection("pages.enderchests.actions.next.last");
+        if (nextLastSec == null) nextLastSec = config.getConfigurationSection("pages.enderchests.actions.next.first");
+        this.chestNextLast = ActionItemConfig.fromSection(nextLastSec, Material.BARRIER, "&cThis is the last page!");
+        this.chestNextDefault = ActionItemConfig.fromSection(config.getConfigurationSection("pages.enderchests.actions.next.default"), Material.ARROW, "&aNext page!");
+        this.chestMainMenu = ActionItemConfig.fromSection(config.getConfigurationSection("pages.enderchests.actions.mainmenu"), Material.NETHER_STAR, "&eMain menu");
+
+        this.storageFull = config.getString("pages.enderchests.placeholders.status.storage.full", "&cFULL");
+        this.storageMid = config.getString("pages.enderchests.placeholders.status.storage.mid", "&e{COUNT}x ITEM(S)");
+        this.storageEmpty = config.getString("pages.enderchests.placeholders.status.storage.empty", "&aEMPTY");
+
+        this.chestConfigs.clear();
+        ConfigurationSection ecSection = config.getConfigurationSection("pages.enderchests");
+        if (ecSection != null) {
+            for (String key : ecSection.getKeys(false)) {
+                if (key.equalsIgnoreCase("actions") || key.equalsIgnoreCase("placeholders")) {
+                    continue;
+                }
+                ConfigurationSection sec = ecSection.getConfigurationSection(key);
+                if (sec == null) continue;
+
+                List<Integer> ids = RangeUtil.parseRange(key);
+                if (ids.isEmpty()) continue;
+
+                String displayname = sec.getString("displayname", "§7Enderchest");
+                String title = sec.getString("title", "§7Opened: Enderchest #{ID}");
+                List<String> loreUnlocked = sec.getStringList("lore.unlocked");
+                List<String> loreLocked = sec.getStringList("lore.locked");
+                String permissionNode = sec.getString("permission-node", "");
+                int size = sec.getInt("size", 6);
+
+                Set<Integer> itemSlots = new HashSet<>();
+                Object rawItems = sec.get("slots.items");
+                if (rawItems instanceof List<?> list) {
+                    for (Object itemObj : list) {
+                        itemSlots.addAll(RangeUtil.parseRange(itemObj.toString()));
+                    }
+                } else if (rawItems != null) {
+                    itemSlots.addAll(RangeUtil.parseRange(rawItems.toString()));
+                }
+
+                Map<Integer, Material> decoSlots = new HashMap<>();
+                Object rawDeco = sec.get("slots.decoration");
+                if (rawDeco == null) rawDeco = sec.get("slots.decorations");
+                parseDecorationSlots(rawDeco, decoSlots);
+
+                Map<Integer, String> actSlots = new HashMap<>();
+                Object rawAct = sec.get("slots.actions");
+                parseActionSlots(rawAct, actSlots);
+
+                if (itemSlots.isEmpty()) {
+                    int totalSlots = size * 9;
+                    for (int s = 0; s < totalSlots; s++) {
+                        if (!decoSlots.containsKey(s) && !actSlots.containsKey(s)) {
+                            itemSlots.add(s);
+                        }
+                    }
+                }
+
+                for (int id : ids) {
+                    EnderChestConfig ecc = new EnderChestConfig(id, displayname, title, loreUnlocked, loreLocked,
+                            permissionNode, size, itemSlots, decoSlots, actSlots);
+                    chestConfigs.put(id, ecc);
+                }
+            }
+        }
+    }
+
+    // --- Getters ---
+
+    public long getSwitchCooldownMs() {
+        return switchCooldownMs;
+    }
+
+    public Set<Material> getBlacklist() {
+        return blacklist;
+    }
+
+    public boolean isListenToBlock() {
+        return listenToBlock;
+    }
+
+    public String getLangFileName() {
+        return langFileName;
+    }
+
+    public String getCmdBypass() {
+        return cmdBypass;
+    }
+
+    public String getCmdHelp() {
+        return cmdHelp;
+    }
+
+    public String getCmdMigration() {
+        return cmdMigration;
+    }
+
+    public String getCmdReload() {
+        return cmdReload;
+    }
+
+    public String getSoundClickLocked() {
+        return soundClickLocked;
+    }
+
+    public String getSoundOpen() {
+        return soundOpen;
+    }
+
+    public String getSoundClose() {
+        return soundClose;
+    }
+
+    public String getSoundNext() {
+        return soundNext;
+    }
+
+    public String getSoundPrevious() {
+        return soundPrevious;
+    }
+
+    public List<String> getMsgHelp() {
+        return msgHelp;
+    }
+
+    public String getMsgUnknowPlayer() {
+        return msgUnknowPlayer;
+    }
+
+    public String getMsgUnknowArgument() {
+        return msgUnknowArgument;
+    }
+
+    public String getMsgDatabaseNotLoaded() {
+        return msgDatabaseNotLoaded;
+    }
+
+    public String getMsgBlacklist() {
+        return msgBlacklist;
+    }
+
+    public String getMsgReload() {
+        return msgReload;
+    }
+
+    public String getMsgMigrationSuccess() {
+        return msgMigrationSuccess;
+    }
+
+    public String getMsgMigrationFailed() {
+        return msgMigrationFailed;
+    }
+
+    public String getMsgMigrationUsage() {
+        return msgMigrationUsage;
+    }
+
+    public String getMsgMigrationSameDatabases() {
+        return msgMigrationSameDatabases;
+    }
+
+    public String getMsgMigrationUnknow() {
+        return msgMigrationUnknow;
+    }
+
+    public String getMsgCantSeeOthers() {
+        return msgCantSeeOthers;
+    }
+
+    public String getMsgCantModifyOthers() {
+        return msgCantModifyOthers;
+    }
+
+    public String getMsgCantSeeExempt() {
+        return msgCantSeeExempt;
+    }
+
+    public String getMsgCantModifyExempt() {
+        return msgCantModifyExempt;
+    }
+
+    public String getMsgCantOpen() {
+        return msgCantOpen;
+    }
+
+    public String getMsgCantUseFastCommand() {
+        return msgCantUseFastCommand;
+    }
+
+    public String getMsgCantUseCommands() {
+        return msgCantUseCommands;
+    }
+
+    public String getMsgCantUseUnlock() {
+        return msgCantUseUnlock;
+    }
+
+    public ActionItemConfig getSelectorBackFirst() {
+        return selectorBackFirst;
+    }
+
+    public ActionItemConfig getSelectorBackDefault() {
+        return selectorBackDefault;
+    }
+
+    public ActionItemConfig getSelectorNextLast() {
+        return selectorNextLast;
+    }
+
+    public ActionItemConfig getSelectorNextDefault() {
+        return selectorNextDefault;
+    }
+
+    public List<SelectorPageConfig> getSelectorPages() {
+        return selectorPages;
+    }
+
+    public ActionItemConfig getChestBackFirst() {
+        return chestBackFirst;
+    }
+
+    public ActionItemConfig getChestBackDefault() {
+        return chestBackDefault;
+    }
+
+    public ActionItemConfig getChestNextLast() {
+        return chestNextLast;
+    }
+
+    public ActionItemConfig getChestNextDefault() {
+        return chestNextDefault;
+    }
+
+    public ActionItemConfig getChestMainMenu() {
+        return chestMainMenu;
+    }
+
+    public String getStorageFull() {
+        return storageFull;
+    }
+
+    public String getStorageMid() {
+        return storageMid;
+    }
+
+    public String getStorageEmpty() {
+        return storageEmpty;
+    }
+
+    public Map<Integer, EnderChestConfig> getChestConfigs() {
+        return chestConfigs;
+    }
+
+    public EnderChestConfig getChestConfig(int chestId) {
+        return chestConfigs.get(chestId);
+    }
+
+    public int getMaxChestId() {
+        return chestConfigs.keySet().stream().max(Integer::compareTo).orElse(1);
+    }
+
+    // --- Static parsers ---
+
+    public static void parseEnderchestSlots(Object rawEcs, Map<Integer, Integer> enderchestSlots) {
+        if (rawEcs == null) return;
+        if (rawEcs instanceof ConfigurationSection cs) {
+            rawEcs = cs.getValues(false);
+        }
+
+        if (rawEcs instanceof Map<?, ?> ecMap) {
+            for (Map.Entry<?, ?> ecEntry : ecMap.entrySet()) {
+                if (ecEntry.getKey() == null || ecEntry.getValue() == null) continue;
+                parseSlotToIdPair(ecEntry.getKey().toString(), ecEntry.getValue().toString(), enderchestSlots);
+            }
+        } else if (rawEcs instanceof String ecStr) {
+            parseEnderchestSlotsFromString(ecStr, enderchestSlots);
+        } else if (rawEcs instanceof List<?> ecList) {
+            for (Object item : ecList) {
+                if (item instanceof ConfigurationSection cs) {
+                    item = cs.getValues(false);
+                }
+                if (item instanceof Map<?, ?> itemMap) {
+                    for (Map.Entry<?, ?> ecEntry : itemMap.entrySet()) {
+                        if (ecEntry.getKey() == null || ecEntry.getValue() == null) continue;
+                        parseSlotToIdPair(ecEntry.getKey().toString(), ecEntry.getValue().toString(), enderchestSlots);
+                    }
+                } else if (item != null) {
+                    parseEnderchestSlotsFromString(item.toString(), enderchestSlots);
+                }
+            }
+        }
+    }
+
+    private static void parseEnderchestSlotsFromString(String str, Map<Integer, Integer> enderchestSlots) {
+        if (str == null) return;
+        String[] tokens = str.trim().split("[\\s,]+");
+        for (String token : tokens) {
+            token = token.trim();
+            if (token.isEmpty()) continue;
+            String[] parts = token.split("[:=]", 2);
+            if (parts.length == 2) {
+                parseSlotToIdPair(parts[0], parts[1], enderchestSlots);
+            }
+        }
+    }
+
+    private static void parseSlotToIdPair(String slotStr, String idStr, Map<Integer, Integer> enderchestSlots) {
+        List<Integer> sList = RangeUtil.parseRange(slotStr);
+        List<Integer> idList = RangeUtil.parseRange(idStr);
+        if (sList.size() == idList.size()) {
+            for (int k = 0; k < sList.size(); k++) {
+                enderchestSlots.put(sList.get(k), idList.get(k));
+            }
+        } else if (!idList.isEmpty()) {
+            int singleId = idList.get(0);
+            for (int slot : sList) {
+                enderchestSlots.put(slot, singleId);
+            }
+        }
+    }
+
+    public static void parseActionSlots(Object rawActions, Map<Integer, String> actionSlots) {
+        if (rawActions == null) return;
+        if (rawActions instanceof ConfigurationSection cs) {
+            rawActions = cs.getValues(false);
+        }
+
+        if (rawActions instanceof Map<?, ?> actMap) {
+            for (Map.Entry<?, ?> entry : actMap.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                String slotStr = entry.getKey().toString();
+                String actType = entry.getValue().toString().trim().toUpperCase();
+                for (int slot : RangeUtil.parseRange(slotStr)) {
+                    actionSlots.put(slot, actType);
+                }
+            }
+        } else if (rawActions instanceof String actStr) {
+            parseActionSlotsFromString(actStr, actionSlots);
+        } else if (rawActions instanceof List<?> actList) {
+            for (Object item : actList) {
+                if (item instanceof ConfigurationSection cs) {
+                    item = cs.getValues(false);
+                }
+                if (item instanceof Map<?, ?> itemMap) {
+                    for (Map.Entry<?, ?> entry : itemMap.entrySet()) {
+                        if (entry.getKey() == null || entry.getValue() == null) continue;
+                        String slotStr = entry.getKey().toString();
+                        String actType = entry.getValue().toString().trim().toUpperCase();
+                        for (int slot : RangeUtil.parseRange(slotStr)) {
+                            actionSlots.put(slot, actType);
+                        }
+                    }
+                } else if (item != null) {
+                    parseActionSlotsFromString(item.toString(), actionSlots);
+                }
+            }
+        }
+    }
+
+    private static void parseActionSlotsFromString(String str, Map<Integer, String> actionSlots) {
+        if (str == null) return;
+        String[] tokens = str.trim().split("[\\s,]+");
+        for (String token : tokens) {
+            token = token.trim();
+            if (token.isEmpty()) continue;
+            String[] parts = token.split("[:=]", 2);
+            if (parts.length == 2) {
+                String actType = parts[1].trim().toUpperCase();
+                for (int slot : RangeUtil.parseRange(parts[0])) {
+                    actionSlots.put(slot, actType);
+                }
+            }
+        }
+    }
+
+    public static void parseDecorationSlots(Object rawDeco, Map<Integer, Material> decorationSlots) {
+        if (rawDeco == null) return;
+        if (rawDeco instanceof ConfigurationSection cs) {
+            rawDeco = cs.getValues(false);
+        }
+
+        if (rawDeco instanceof Map<?, ?> decoMap) {
+            for (Map.Entry<?, ?> entry : decoMap.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                String slotStr = entry.getKey().toString();
+                Material mat = Material.matchMaterial(entry.getValue().toString().trim().toUpperCase());
+                if (mat == null) mat = Material.BLACK_STAINED_GLASS_PANE;
+                for (int slot : RangeUtil.parseRange(slotStr)) {
+                    decorationSlots.put(slot, mat);
+                }
+            }
+        } else if (rawDeco instanceof String decoStr) {
+            parseDecorationSlotsFromString(decoStr, decorationSlots);
+        } else if (rawDeco instanceof List<?> decoList) {
+            for (Object item : decoList) {
+                if (item instanceof ConfigurationSection cs) {
+                    item = cs.getValues(false);
+                }
+                if (item instanceof Map<?, ?> itemMap) {
+                    for (Map.Entry<?, ?> entry : itemMap.entrySet()) {
+                        if (entry.getKey() == null || entry.getValue() == null) continue;
+                        String slotStr = entry.getKey().toString();
+                        Material mat = Material.matchMaterial(entry.getValue().toString().trim().toUpperCase());
+                        if (mat == null) mat = Material.BLACK_STAINED_GLASS_PANE;
+                        for (int slot : RangeUtil.parseRange(slotStr)) {
+                            decorationSlots.put(slot, mat);
+                        }
+                    }
+                } else if (item != null) {
+                    parseDecorationSlotsFromString(item.toString(), decorationSlots);
+                }
+            }
+        }
+    }
+
+    private static void parseDecorationSlotsFromString(String str, Map<Integer, Material> decorationSlots) {
+        if (str == null) return;
+        String[] tokens = str.trim().split("[\\s,]+");
+        for (String token : tokens) {
+            token = token.trim();
+            if (token.isEmpty()) continue;
+            String[] parts = token.split("[:=]", 2);
+            if (parts.length == 2) {
+                Material mat = Material.matchMaterial(parts[1].trim().toUpperCase());
+                if (mat == null) mat = Material.BLACK_STAINED_GLASS_PANE;
+                for (int slot : RangeUtil.parseRange(parts[0])) {
+                    decorationSlots.put(slot, mat);
+                }
+            }
+        }
+    }
+}

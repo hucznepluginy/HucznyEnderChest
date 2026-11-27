@@ -1,0 +1,40 @@
+# Commands Settings
+commands:
+  bypass: "-unlock"
+  help: "help"
+  migration: "migration"
+  reload: "reload"
+# Messages Settings
+messages:
+  # if someone types /ec it opens up their enderchest OR someone other's
+  # or it throws up an error message, so you dont need help message for "/ec"
+  # but when you use /aec you actually have to put some arguments, 
+  # so doing /aec by itself (or /aec help) will show up this message!
+  help:
+    - ""
+    - "&7 &8» &e/aec &7help &8- &fShows this message"
+    - "&7 &8» &e/aec &7migration [old format] [new format] &8- &fEasily migrate files from one format to another &8(H2, SQLite, MySQL)"
+    - "&7 &8» &e/aec &7reload &8- &fReloads the config &8(any database-change in the config requires restart!)"
+    - ""
+  usage:
+    unknow-player: "&8» &7This player has not been found in the database!"
+    unknow-argument: "&8» &7Unknow argument. Type &c/aec help &7to see some more info."
+  database-not-loaded: "&8» &7Database is configured wrong, we cant access your enderchest, sorry."
+  blacklist: "&8» &7You can't put this item in the enderchest."
+  reload: "&8» &7Succesfully reloaded the plugin &f&lHucznyEnderchest&r&7."
+  migration:
+    success: "&8» &7Succesfully migrated files from &c%previous% format &7to &a%new% format"
+    failed: "&8» &7While doing the migration something went wrong.. check the console for more info!"
+    usage: "&8» &7Correct ussage: &c/aec migration [old format] [new format]"
+    known-errors:
+      same_databases: "&8» &7The database formats you typed as &cold &7and &cnew &7are &cthe same&7!"
+      unknow: "&8» &7The database format you typed &f{arg} &7has not been found!"
+  permission:
+    cant-see-others: "&8» &7You can't open enderchests that aren't yours."
+    cant-modify-others: "&8» &7You can't modify enderchests that aren't yours."
+    cant-see-exempt: "&8» &7You can't open this player's enderchests."
+    cant-modify-exempt: "&8» &7You can't modify this player's enderchests."
+    cant-open: "&8» &7You don't have access to this enderchest."
+    cant-use-fast-command: "&8» &7You don't have access to use the &f/enderchest &7command."
+    cant-use-commands: "&8» &7You don't have access to use this command."
+    cant-use-unlock: "&8» &7You don't have access to use this function."
