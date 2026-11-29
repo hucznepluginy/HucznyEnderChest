@@ -1,3 +1,4 @@
+version: 1.2 # Don't touch, it's so that the config can now auto-update
 protect:
   # Cooldown between switching from different pages (maybe it will be usefull, maybe it blocks some exploits idk but its cool)
   switch-cooldown: 250
@@ -13,6 +14,13 @@ settings:
   listen-to-block: true
   # Which language file should the plugin use for the messages?
   lang: "en.yml"
+  # Update Checker section
+  update-checker:
+    # Should the plugin check if there's new version available at the start of the server?
+    check-startup: true
+    # Should the plugin send a notification to the admins (players with hucznyenderchest.admin permission) about the new version available?
+    # Otherwise, only the console will see a pop-up
+    notify: true
 # "pages" (a cool name for "guis")
 pages:
   # there are two gui types, "selector" and "enderchest"

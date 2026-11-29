@@ -304,7 +304,7 @@ public class EnderChestListener implements Listener {
                         contents
                 );
             } catch (Exception ex) {
-                plugin.getLogger().severe("Blad podczas zapisywania enderchesta dla " + holder.getOwnerName() + ": " + ex.getMessage());
+                plugin.getLogger().severe("Error saving enderchest for " + holder.getOwnerName() + ": " + ex.getMessage());
             }
         });
     }

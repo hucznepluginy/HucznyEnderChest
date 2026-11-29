@@ -56,6 +56,11 @@ public class ConfigManager {
     private String msgCantUseCommands;
     private String msgCantUseUnlock;
 
+    // v1.2 fields
+    private List<String> msgUpdate;
+    private boolean updateCheckerEnabled;
+    private boolean updateCheckerNotify;
+
     private ActionItemConfig selectorBackFirst;
     private ActionItemConfig selectorBackDefault;
     private ActionItemConfig selectorNextLast;
@@ -95,6 +100,10 @@ public class ConfigManager {
 
         this.listenToBlock = config.getBoolean("settings.listen-to-block", true);
         this.langFileName = config.getString("settings.lang", "en.yml");
+
+        // v1.2: update checker settings
+        this.updateCheckerEnabled = config.getBoolean("settings.update-checker.check-startup", true);
+        this.updateCheckerNotify = config.getBoolean("settings.update-checker.notify", true);
 
         // Load sounds from sounds.yml
         loadSounds();
@@ -189,6 +198,9 @@ public class ConfigManager {
         this.msgCantUseFastCommand = lang.getString("messages.permission.cant-use-fast-command", "§8» §7You don't have access to use the §f/enderchest §7command.");
         this.msgCantUseCommands = lang.getString("messages.permission.cant-use-commands", "§8» §7You don't have access to use this command.");
         this.msgCantUseUnlock = lang.getString("messages.permission.cant-use-unlock", "§8» §7You don't have access to use this function.");
+
+        // v1.2: update message
+        this.msgUpdate = lang.getStringList("messages.update");
     }
 
     private void saveLangResource(String resourcePath) {
@@ -442,6 +454,20 @@ public class ConfigManager {
 
     public String getMsgCantUseUnlock() {
         return msgCantUseUnlock;
+    }
+
+    // --- v1.2 getters ---
+
+    public List<String> getMsgUpdate() {
+        return msgUpdate != null ? msgUpdate : java.util.Collections.emptyList();
+    }
+
+    public boolean isUpdateCheckerEnabled() {
+        return updateCheckerEnabled;
+    }
+
+    public boolean isUpdateCheckerNotify() {
+        return updateCheckerNotify;
     }
 
     public ActionItemConfig getSelectorBackFirst() {

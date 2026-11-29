@@ -1,7 +1,7 @@
 name: HucznyEnderChest
-version: 1.1
+version: 1.2
 main: hukalan.hucznyEnderChest.Main
-api-version: 1.13
+api-version: 1.23
 description: Cool minecraft Plugin to manage enderchests on your server!
 author: hukalan_official
 

@@ -56,7 +56,7 @@ public class DatabaseManager {
         DatabaseType type = DatabaseType.fromString(typeStr);
 
         if (type == null) {
-            plugin.getLogger().warning("Nieznany typ bazy danych, uzywam domyslnie H2");
+            plugin.getLogger().warning("Unknown database type '" + typeStr + "', defaulting to H2");
             this.currentType = DatabaseType.H2;
         } else {
             this.currentType = type;
@@ -76,13 +76,14 @@ public class DatabaseManager {
         try {
             connect();
             functional = true;
-            plugin.getLogger().info("Polaczono z baza danych: " + currentType.name());
+            plugin.getLogger().info("Successfully connected to the database " + currentType.name());
         } catch (Exception e) {
             functional = false;
-            plugin.getLogger().severe("Blad podczas laczenia z baza danych (" + currentType.name() + "): " + e.getMessage());
+            plugin.getLogger().severe("Failed to connect to database " + currentType.name());
+            plugin.getLogger().severe("  Reason: " + e.getMessage());
 
             if (currentType == DatabaseType.MYSQL) {
-                plugin.getLogger().warning("Proba ponownego polaczenia z MySQL nastapi za 1 minute...");
+                plugin.getLogger().warning("Will retry MySQL connection in 1 minute...");
                 startReconnectTask();
             }
         }
@@ -107,13 +108,13 @@ public class DatabaseManager {
                 return;
             }
             try {
-                plugin.getLogger().info("Proba ponownego polaczenia z baza MySQL...");
+                plugin.getLogger().info("Retrying connection to MySQL database...");
                 connect();
                 functional = true;
-                plugin.getLogger().info("Pomyslnie polaczono z baza MySQL!");
+                plugin.getLogger().info("Successfully connected to MySQL database!");
             } catch (Exception e) {
                 functional = false;
-                plugin.getLogger().warning("Kolejna proba polaczenia z MySQL nie powiodla sie: " + e.getMessage());
+                plugin.getLogger().warning("MySQL reconnect attempt failed: " + e.getMessage());
             }
         }, 1200L, 1200L);
     }
@@ -203,7 +204,7 @@ public class DatabaseManager {
                 return DriverManager.getConnection(url, user, pass);
             }
             default:
-                throw new IllegalArgumentException("Nieznany typ bazy: " + type);
+                throw new IllegalArgumentException("Unknown database type: " + type);
         }
     }
 
@@ -340,7 +341,7 @@ public class DatabaseManager {
 
                 success = true;
             } catch (Exception e) {
-                plugin.getLogger().severe("Blad podczas migracji z " + from + " do " + to + ": " + e.getMessage());
+                plugin.getLogger().severe("Migration error from " + from + " to " + to + ": " + e.getMessage());
                 e.printStackTrace();
                 success = false;
             } finally {

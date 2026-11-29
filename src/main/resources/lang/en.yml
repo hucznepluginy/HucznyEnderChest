@@ -22,6 +22,12 @@ messages:
   database-not-loaded: "&8» &7Database is configured wrong, we cant access your enderchest, sorry."
   blacklist: "&8» &7You can't put this item in the enderchest."
   reload: "&8» &7Succesfully reloaded the plugin &f&lHucznyEnderchest&r&7."
+  update:
+    - ""
+    - "&8» &7A new update is &aavailable &7for &eHucznyEnderChest&7!"
+    - "&8» &7If you insist on staying on this version, &cdisable &7this pop-up in &fconfig.yml&7,"
+    - "&8» &7Otherwise, install new version &8(&a{new}&8) &7from [&aModrinth](https://modrinth.com/plugin/hucznyenderchest/version/{new}) &7or [&fGitHub](https://github.com/hxnrys/HucznyEnderChest/releases/tag/{new}) &7instead of using an old one! &8(&c{old}&8)"
+    - ""
   migration:
     success: "&8» &7Succesfully migrated files from &c%previous% format &7to &a%new% format"
     failed: "&8» &7While doing the migration something went wrong.. check the console for more info!"

@@ -18,6 +18,12 @@ messages:
   database-not-loaded: "&8» &7Konfiguracja baza danych jest błędna, lub nie można połączyć się z wybranym serwerem."
   blacklist: "&8» &7Nie możesz schować tego przedmiotu do enderchest."
   reload: "&8» &7Pomyślnie przeładowano konfigurację pluginu &f&lHucznyEnderchest&r&7."
+  update:
+    - ""
+    - "&8» &7Dostępna jest &anowa aktualizacja &7dla &eHucznyEnderChest&7!"
+    - "&8» &7Jeśli chcesz zostać na tej wersji, &cwyłącz &7to powiadomienie w &fconfig.yml&7,"
+    - "&8» &7W przeciwnym razie zainstaluj nową wersję &8(&a{new}&8) &7z [&aModrinth](https://modrinth.com/plugin/hucznyenderchest/version/{new}) &7lub [&fGitHub](https://github.com/hxnrys/HucznyEnderChest/releases/tag/{new}) &7zamiast używać starej! &8(&c{old}&8)"
+    - ""
   migration:
     success: "&8» &7Migracja plików z formatu &c%previous% &7na &a%new% &7przebiegłą pomyślnie!"
     failed: "&8» &7Podczas migracji coś poszło nie tak.. sprawdź konsolę po więcej informacji!"

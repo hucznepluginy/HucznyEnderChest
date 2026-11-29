@@ -3,10 +3,15 @@ package hukalan.hucznyEnderChest;
 import hukalan.hucznyEnderChest.command.AdminEnderChestCommand;
 import hukalan.hucznyEnderChest.command.EnderChestCommand;
 import hukalan.hucznyEnderChest.config.ConfigManager;
+import hukalan.hucznyEnderChest.config.ConfigMigrator;
+import hukalan.hucznyEnderChest.config.LangMigrator;
 import hukalan.hucznyEnderChest.database.DatabaseManager;
 import hukalan.hucznyEnderChest.gui.EnderChestHolder;
 import hukalan.hucznyEnderChest.gui.MenuManager;
+import hukalan.hucznyEnderChest.listener.AdminJoinListener;
 import hukalan.hucznyEnderChest.listener.EnderChestListener;
+import hukalan.hucznyEnderChest.metrics.MetricsManager;
+import hukalan.hucznyEnderChest.update.UpdateChecker;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.command.PluginCommand;
@@ -19,10 +24,13 @@ public class Main extends JavaPlugin {
     private ConfigManager configManager;
     private DatabaseManager databaseManager;
     private MenuManager menuManager;
+    private UpdateChecker updateChecker;
 
     @Override
     public void onEnable() {
         instance = this;
+
+        getLogger().info("Starting plugin HucznyEnderChest...");
 
         // Save default resource files
         saveDefaultConfig();
@@ -30,6 +38,10 @@ public class Main extends JavaPlugin {
         saveResourceIfMissing("sounds.yml");
         saveResourceIfMissing("lang/en.yml");
         saveResourceIfMissing("lang/pl.yml");
+
+        // v1.2: Migrate config and lang files from older versions before loading
+        new ConfigMigrator(this).migrate();
+        new LangMigrator(this).migrate();
 
         this.configManager = new ConfigManager(this);
         this.configManager.load();
@@ -39,6 +51,16 @@ public class Main extends JavaPlugin {
 
         this.menuManager = new MenuManager(this, configManager, databaseManager);
 
+        // v1.2: Update Checker
+        this.updateChecker = new UpdateChecker(this);
+        if (configManager.isUpdateCheckerEnabled()) {
+            updateChecker.check(configManager.isUpdateCheckerNotify());
+        }
+
+        // v1.2: bStats metrics
+        new MetricsManager(this).start();
+
+        // Commands
         EnderChestCommand ecCmd = new EnderChestCommand(this, configManager, menuManager);
         PluginCommand enderchestPluginCmd = getCommand("enderchest");
         if (enderchestPluginCmd != null) {
@@ -53,9 +75,11 @@ public class Main extends JavaPlugin {
             aenderchestPluginCmd.setTabCompleter(aecCmd);
         }
 
+        // Listeners
         Bukkit.getPluginManager().registerEvents(new EnderChestListener(this, configManager, menuManager), this);
+        Bukkit.getPluginManager().registerEvents(new AdminJoinListener(this, updateChecker), this);
 
-        getLogger().info("Plugin HucznyEnderChest v1.1 zostal pomyslnie wlaczony!");
+        getLogger().info("Plugin HucznyEnderChest v1.2 successfully enabled!");
     }
 
     @Override
@@ -72,9 +96,10 @@ public class Main extends JavaPlugin {
                         }
                     }
                     try {
-                        databaseManager.saveChest(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(), inv.getSize() / 9, contents);
+                        databaseManager.saveChest(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(),
+                                inv.getSize() / 9, contents);
                     } catch (Exception e) {
-                        getLogger().severe("Blad podczas zapisywania enderchesta przy wylaczaniu: " + e.getMessage());
+                        getLogger().severe("Error saving enderchest on shutdown: " + e.getMessage());
                     }
                 }
             });
@@ -84,7 +109,7 @@ public class Main extends JavaPlugin {
             databaseManager.close();
         }
 
-        getLogger().info("Plugin HucznyEnderChest zostal wylaczony.");
+        getLogger().info("Plugin HucznyEnderChest disabled.");
     }
 
     private void saveResourceIfMissing(String resourcePath) {
@@ -113,5 +138,9 @@ public class Main extends JavaPlugin {
 
     public MenuManager getMenuManager() {
         return menuManager;
+    }
+
+    public UpdateChecker getUpdateChecker() {
+        return updateChecker;
     }
 }
