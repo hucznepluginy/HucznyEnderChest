@@ -1,26 +1,34 @@
 package hukalan.hucznyEnderChest.update;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import hukalan.hucznyEnderChest.Main;
 import hukalan.hucznyEnderChest.util.ChatUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 
 public class UpdateChecker {
 
-    private static final String MODRINTH_API =
-            "https://api.modrinth.com/v2/project/hucznyenderchest/version?loaders=[\"spigot\",\"paper\",\"bukkit\"]&game_versions=[]";
+    private static final String MODRINTH_VERSIONS_URL = "https://api.modrinth.com/v2/project/hucznyenderchest/version";
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(REQUEST_TIMEOUT)
+            .build();
 
     private final Main plugin;
-    private String latestVersion = null;
-    private boolean updateAvailable = false;
+    private volatile String latestVersion = null;
+    private volatile boolean updateAvailable = false;
 
     public UpdateChecker(Main plugin) {
         this.plugin = plugin;
@@ -33,7 +41,7 @@ public class UpdateChecker {
     public void check(boolean notifyAdmins) {
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             String current = plugin.getDescription().getVersion();
-            String latest = fetchLatestVersion();
+            String latest = fetchLatestVersion(current);
             if (latest == null) {
                 plugin.getLogger().warning("[UpdateChecker] Could not reach Modrinth API to check for updates.");
                 return;
@@ -42,7 +50,7 @@ public class UpdateChecker {
             if (isNewer(latest, current)) {
                 this.updateAvailable = true;
                 plugin.getLogger().info("[UpdateChecker] A new version is available: " + latest + " (you are on " + current + ")");
-                plugin.getLogger().info("[UpdateChecker] Download: https://modrinth.com/plugin/hucznyenderchest/versions");
+                plugin.getLogger().info("[UpdateChecker] Download: https://modrinth.com/plugin/hucznyenderchest/version/" + latest);
 
                 if (notifyAdmins) {
                     Bukkit.getScheduler().runTask(plugin, () ->
@@ -80,27 +88,40 @@ public class UpdateChecker {
         }
     }
 
-    private String fetchLatestVersion() {
+    private String fetchLatestVersion(String currentVersion) {
         try {
-            HttpClient client = HttpClient.newHttpClient();
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create("https://api.modrinth.com/v2/project/hucznyenderchest/version"))
-                    .header("User-Agent", "HucznyEnderChest/" + plugin.getDescription().getVersion())
+                    .uri(URI.create(MODRINTH_VERSIONS_URL))
+                    .timeout(REQUEST_TIMEOUT)
+                    .header("User-Agent", "HucznyEnderChest/" + currentVersion)
                     .GET()
                     .build();
-            HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() != 200) return null;
-            String body = new String(response.body().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            // Parse first version_number from JSON array
-            // JSON looks like: [{"version_number":"1.2",...},...]
-            int idx = body.indexOf("\"version_number\"");
-            if (idx == -1) return null;
-            int start = body.indexOf("\"", idx + 17) + 1;
-            int end = body.indexOf("\"", start);
-            if (start <= 0 || end <= 0) return null;
-            return body.substring(start, end);
-        } catch (IOException | InterruptedException e) {
+
+            return parseLatestVersion(response.body());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            plugin.getLogger().warning("[UpdateChecker] Update check interrupted.");
+            return null;
+        } catch (IOException | RuntimeException e) {
             plugin.getLogger().warning("[UpdateChecker] Error checking for updates: " + e.getMessage());
+            return null;
+        }
+    }
+
+    public static String parseLatestVersion(String jsonBody) {
+        if (jsonBody == null || jsonBody.isEmpty()) return null;
+        try {
+            JsonElement parsed = JsonParser.parseString(jsonBody);
+            if (!parsed.isJsonArray()) return null;
+            JsonArray versions = parsed.getAsJsonArray();
+            if (versions.isEmpty()) return null;
+
+            JsonObject latestObj = versions.get(0).getAsJsonObject();
+            JsonElement verElem = latestObj.get("version_number");
+            return (verElem != null && !verElem.isJsonNull()) ? verElem.getAsString() : null;
+        } catch (RuntimeException e) {
             return null;
         }
     }
@@ -109,7 +130,7 @@ public class UpdateChecker {
      * Compares two semver-style version strings (e.g. "1.2" vs "1.1").
      * Returns true if candidate is strictly newer than current.
      */
-    private boolean isNewer(String candidate, String current) {
+    public static boolean isNewer(String candidate, String current) {
         try {
             String[] cParts = candidate.split("[.\\-]");
             String[] aParts = current.split("[.\\-]");

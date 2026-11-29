@@ -1,6 +1,6 @@
 package hukalan.hucznyEnderChest.config;
 
-import hukalan.hucznyEnderChest.Main;
+import org.bukkit.plugin.Plugin;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -21,10 +21,10 @@ import java.util.logging.Logger;
 public class ConfigMigrator {
 
     private static final String TARGET_VERSION = "1.2";
-    private final Main plugin;
+    private final Plugin plugin;
     private final Logger log;
 
-    public ConfigMigrator(Main plugin) {
+    public ConfigMigrator(Plugin plugin) {
         this.plugin = plugin;
         this.log = plugin.getLogger();
     }

@@ -13,7 +13,6 @@ import hukalan.hucznyEnderChest.listener.EnderChestListener;
 import hukalan.hucznyEnderChest.metrics.MetricsManager;
 import hukalan.hucznyEnderChest.update.UpdateChecker;
 import org.bukkit.Bukkit;
-import org.bukkit.Material;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -79,30 +78,29 @@ public class Main extends JavaPlugin {
         Bukkit.getPluginManager().registerEvents(new EnderChestListener(this, configManager, menuManager), this);
         Bukkit.getPluginManager().registerEvents(new AdminJoinListener(this, updateChecker), this);
 
-        getLogger().info("Plugin HucznyEnderChest v1.2 successfully enabled!");
+        getLogger().info("Plugin HucznyEnderChest v" + getDescription().getVersion() + " successfully enabled!");
     }
 
     @Override
     public void onDisable() {
-        if (menuManager != null && databaseManager != null && databaseManager.isFunctional()) {
-            menuManager.getActiveInventories().forEach((key, inv) -> {
-                if (inv.getHolder() instanceof EnderChestHolder holder) {
-                    ItemStack[] contents = new ItemStack[inv.getSize()];
-                    for (int i = 0; i < contents.length; i++) {
-                        if (holder.getItemSlots().contains(i)) {
-                            contents[i] = inv.getItem(i);
-                        } else {
-                            contents[i] = new ItemStack(Material.AIR);
+        if (menuManager != null && databaseManager != null) {
+            // Wait for any in-flight async chest saves before flushing open inventories and
+            // closing pool
+            menuManager.awaitPendingSaves();
+
+            if (databaseManager.isFunctional()) {
+                menuManager.getActiveInventories().forEach((key, inv) -> {
+                    if (inv.getHolder() instanceof EnderChestHolder holder) {
+                        ItemStack[] contents = EnderChestHolder.snapshotContents(holder, inv);
+                        try {
+                            databaseManager.saveChest(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(),
+                                    inv.getSize() / 9, contents);
+                        } catch (Exception e) {
+                            getLogger().severe("Error saving enderchest on shutdown: " + e.getMessage());
                         }
                     }
-                    try {
-                        databaseManager.saveChest(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(),
-                                inv.getSize() / 9, contents);
-                    } catch (Exception e) {
-                        getLogger().severe("Error saving enderchest on shutdown: " + e.getMessage());
-                    }
-                }
-            });
+                });
+            }
         }
 
         if (databaseManager != null) {

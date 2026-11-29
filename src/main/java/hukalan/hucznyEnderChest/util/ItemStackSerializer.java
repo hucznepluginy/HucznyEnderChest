@@ -1,5 +1,7 @@
 package hukalan.hucznyEnderChest.util;
 
+import hukalan.hucznyEnderChest.Main;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.io.BukkitObjectInputStream;
@@ -8,24 +10,25 @@ import org.bukkit.util.io.BukkitObjectOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.Base64;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class ItemStackSerializer {
 
     public static String serialize(ItemStack[] items) {
         if (items == null) return "";
-        try {
-            ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
-            BukkitObjectOutputStream dataOutput = new BukkitObjectOutputStream(outputStream);
+        try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
+             BukkitObjectOutputStream dataOutput = new BukkitObjectOutputStream(outputStream)) {
             dataOutput.writeInt(items.length);
 
             for (ItemStack item : items) {
                 dataOutput.writeObject(item);
             }
 
-            dataOutput.close();
+            dataOutput.flush();
             return "bukkit:" + Base64.getEncoder().encodeToString(outputStream.toByteArray());
         } catch (Exception e) {
-            e.printStackTrace();
+            getLogger().log(Level.SEVERE, "Failed to serialize ItemStack array: " + e.getMessage(), e);
             return "";
         }
     }
@@ -40,19 +43,13 @@ public class ItemStackSerializer {
             return deserializeBukkit(str.substring(7), defaultSize);
         }
 
-        if (str.startsWith("nbtbytes:")) {
-            return createEmptyArray(defaultSize);
-        }
-
         return createEmptyArray(defaultSize);
     }
 
     private static ItemStack[] deserializeBukkit(String base64Data, int defaultSize) {
-        try {
-            ByteArrayInputStream inputStream = new ByteArrayInputStream(
-                    Base64.getDecoder().decode(base64Data.replaceAll("\\s+", ""))
-            );
-            BukkitObjectInputStream dataInput = new BukkitObjectInputStream(inputStream);
+        byte[] bytes = Base64.getDecoder().decode(base64Data.replaceAll("\\s+", ""));
+        try (ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
+             BukkitObjectInputStream dataInput = new BukkitObjectInputStream(inputStream)) {
             int size = dataInput.readInt();
             int allocSize = Math.max(size, defaultSize);
             ItemStack[] items = new ItemStack[allocSize];
@@ -67,10 +64,9 @@ public class ItemStackSerializer {
                 items[i] = new ItemStack(Material.AIR);
             }
 
-            dataInput.close();
             return items;
         } catch (Exception e) {
-            e.printStackTrace();
+            getLogger().log(Level.SEVERE, "Failed to deserialize ItemStack array: " + e.getMessage(), e);
             return createEmptyArray(defaultSize);
         }
     }
@@ -85,5 +81,10 @@ public class ItemStackSerializer {
             empty[i] = new ItemStack(Material.AIR);
         }
         return empty;
+    }
+
+    private static Logger getLogger() {
+        Main instance = Main.getInstance();
+        return instance != null ? instance.getLogger() : Bukkit.getLogger();
     }
 }

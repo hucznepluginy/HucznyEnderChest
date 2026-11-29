@@ -4,6 +4,29 @@ Dokumentacja zmian w poszczególnych wersjach pluginu wraz z mapą kluczy konfig
 
 ---
 
+## v1.2.1 (2026-11-29)
+
+### Poprawki błędów i stabilność (bez zmian w strukturze `config.yml` / `lang/*.yml` — pozostaje `version: 1.2`)
+- **Kolejkowanie zapisu i eliminacja race condition (`MenuManager`, `EnderChestListener`, `Main`):**
+  - Zapisy dla tej samej skrzyni (`uuid:chestId`) są serializowane przez `pendingSaves`, a odczyty w `openChest` i `openSelector` czekają na zakończenie trwających zapisów dla skrzyni/gracza przed pobraniem danych z bazy.
+  - Usunięto podwójny zapis przy przełączaniu stron (`previous` / `next` / `mainmenu`) oraz zablokowano akcje na starym GUI w trakcie ładowania (`transitioningPlayers`).
+  - `Main.onDisable()` czeka na trwające zapisy asynchroniczne przed zapisaniem otwartych skrzyń i zamknięciem puli połączeń.
+- **Klonowanie `ItemStack[]` (`EnderChestHolder.snapshotContents`):**
+  - Przed wysłaniem do wątku asynchronicznego każdy `ItemStack` jest klonowany (`.clone()`), co eliminuje współbieżny dostęp do żywych obiektów GUI.
+- **Deduplikacja równoczesnego otwierania tej samej skrzyni (`MenuManager.openChest`):**
+  - Ponowne sprawdzenie `activeInventories` na głównym wątku po odczycie z bazy gwarantuje współdzielenie jednego obiektu `Inventory` zamiast nadpisania drugiego.
+- **Brak blokowania głównego wątku serwera (`EnderChestCommand`, `MenuManager`, `EnderChestListener`):**
+  - Rozwiązywanie graczy offline (`Bukkit.getOfflinePlayer`, zapytania DB) oraz uprawnień LuckPerms (`loadUser().join()`) przeniesione do zadań asynchronicznych i cache'owane w `SelectorHolder` / `EnderChestHolder`.
+- **Pula połączeń HikariCP (`DatabaseManager`):**
+  - Zastąpiono pojedyncze `Connection` z `synchronized` pulą `HikariDataSource` (relokowaną do `hukalan.hucznyEnderChest.libs.hikari`; MySQL: 10 połączeń, H2: 5, SQLite: 1 + WAL/`busy_timeout`).
+- **Drobne poprawki jakościowe:**
+  - Czyszczenie `clickCooldowns` i stanu gracza na `PlayerQuitEvent`.
+  - `ItemStackSerializer`: usunięcie martwego `nbtbytes:`, `try-with-resources`, logowanie przez logger pluginu zamiast `printStackTrace()`.
+  - `UpdateChecker`: współdzielony `HttpClient` z timeoutem 10s i parsowanie JSON przez `Gson`.
+  - `MenuManager.createDecorationItem`: `meta.addItemFlags(ItemFlag.values())`; ujednolicenie komunikatów po angielsku oraz poprawa nazw metod `getMsgUnknown*` w `ConfigManager`.
+
+---
+
 ## v1.2 (2026-11-29)
 
 ### Nowe funkcje
@@ -70,4 +93,4 @@ Dokumentacja zmian w poszczególnych wersjach pluginu wraz z mapą kluczy konfig
 | Wersja | Wykrycie w `config.yml` | Dodane w `config.yml` | Dodane w `lang/*.yml` |
 |---|---|---|---|
 | `v1.0` / `v1.1` | brak klucza `version` (`unknown`) | struktura bazowa (`protect`, `settings.listen-to-block`, `settings.lang`, `pages`) | `commands.*`, `messages.help/usage/database-not-loaded/blacklist/reload/migration/permission` |
-| `v1.2` | `version: 1.2` | `version: 1.2`, `settings.update-checker.check-startup`, `settings.update-checker.notify` | `messages.update` |
+| `v1.2` / `v1.2.1` | `version: 1.2` | `version: 1.2`, `settings.update-checker.check-startup`, `settings.update-checker.notify` | `messages.update` |

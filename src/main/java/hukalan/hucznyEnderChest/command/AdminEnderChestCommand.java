@@ -63,12 +63,12 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
             DatabaseType to = DatabaseType.fromString(toStr);
 
             if (from == null) {
-                ChatUtil.sendMessage(sender, configManager.getMsgMigrationUnknow().replace("{arg}", fromStr));
+                ChatUtil.sendMessage(sender, configManager.getMsgMigrationUnknown().replace("{arg}", fromStr));
                 return true;
             }
 
             if (to == null) {
-                ChatUtil.sendMessage(sender, configManager.getMsgMigrationUnknow().replace("{arg}", toStr));
+                ChatUtil.sendMessage(sender, configManager.getMsgMigrationUnknown().replace("{arg}", toStr));
                 return true;
             }
 
@@ -90,7 +90,7 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        ChatUtil.sendMessage(sender, configManager.getMsgUnknowArgument());
+        ChatUtil.sendMessage(sender, configManager.getMsgUnknownArgument());
         return true;
     }
 

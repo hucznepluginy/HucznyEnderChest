@@ -1,11 +1,11 @@
 package hukalan.hucznyEnderChest.config;
 
-import hukalan.hucznyEnderChest.Main;
 import hukalan.hucznyEnderChest.util.RangeUtil;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.plugin.Plugin;
 
 import java.io.File;
 import java.io.InputStream;
@@ -15,7 +15,7 @@ import java.util.*;
 
 public class ConfigManager {
 
-    private final Main plugin;
+    private final Plugin plugin;
 
     private long switchCooldownMs;
     private final Set<Material> blacklist = new HashSet<>();
@@ -37,8 +37,8 @@ public class ConfigManager {
     private String cmdReload;
 
     private List<String> msgHelp;
-    private String msgUnknowPlayer;
-    private String msgUnknowArgument;
+    private String msgUnknownPlayer;
+    private String msgUnknownArgument;
     private String msgDatabaseNotLoaded;
     private String msgBlacklist;
     private String msgReload;
@@ -46,7 +46,7 @@ public class ConfigManager {
     private String msgMigrationFailed;
     private String msgMigrationUsage;
     private String msgMigrationSameDatabases;
-    private String msgMigrationUnknow;
+    private String msgMigrationUnknown;
     private String msgCantSeeOthers;
     private String msgCantModifyOthers;
     private String msgCantSeeExempt;
@@ -80,7 +80,7 @@ public class ConfigManager {
 
     private final Map<Integer, EnderChestConfig> chestConfigs = new HashMap<>();
 
-    public ConfigManager(Main plugin) {
+    public ConfigManager(Plugin plugin) {
         this.plugin = plugin;
     }
 
@@ -174,8 +174,8 @@ public class ConfigManager {
 
         // Messages from lang
         this.msgHelp = lang.getStringList("messages.help");
-        this.msgUnknowPlayer = lang.getString("messages.usage.unknow-player", "§8» §7This player has not been found in the database!");
-        this.msgUnknowArgument = lang.getString("messages.usage.unknow-argument", "§8» §7Unknown argument. Type §c/aec help §7to see some more info.");
+        this.msgUnknownPlayer = lang.getString("messages.usage.unknow-player", "§8» §7This player has not been found in the database!");
+        this.msgUnknownArgument = lang.getString("messages.usage.unknow-argument", "§8» §7Unknown argument. Type §c/aec help §7to see some more info.");
         this.msgDatabaseNotLoaded = lang.getString("messages.database-not-loaded", "§8» §7Database is configured wrong, we cant access your enderchest, sorry.");
         this.msgBlacklist = lang.getString("messages.blacklist", "§8» §7You can't put this item in the enderchest.");
         this.msgReload = lang.getString("messages.reload", "§8» §7Successfully reloaded the plugin §f§lHucznyEnderchest§r§7.");
@@ -188,7 +188,7 @@ public class ConfigManager {
         if (sameDb == null) sameDb = lang.getString("messages.migration.known-errors.same-database", "§8» §7The database formats you typed as §cold §7and §cnew §7are §cthe same§7!");
         this.msgMigrationSameDatabases = sameDb;
 
-        this.msgMigrationUnknow = lang.getString("messages.migration.known-errors.unknow", "§8» §7The database format you typed §f{arg} §7has not been found!");
+        this.msgMigrationUnknown = lang.getString("messages.migration.known-errors.unknow", "§8» §7The database format you typed §f{arg} §7has not been found!");
 
         this.msgCantSeeOthers = lang.getString("messages.permission.cant-see-others", "§8» §7You can't open enderchests that aren't yours.");
         this.msgCantModifyOthers = lang.getString("messages.permission.cant-modify-others", "§8» §7You can't modify enderchests that aren't yours.");
@@ -384,12 +384,12 @@ public class ConfigManager {
         return msgHelp;
     }
 
-    public String getMsgUnknowPlayer() {
-        return msgUnknowPlayer;
+    public String getMsgUnknownPlayer() {
+        return msgUnknownPlayer;
     }
 
-    public String getMsgUnknowArgument() {
-        return msgUnknowArgument;
+    public String getMsgUnknownArgument() {
+        return msgUnknownArgument;
     }
 
     public String getMsgDatabaseNotLoaded() {
@@ -420,8 +420,8 @@ public class ConfigManager {
         return msgMigrationSameDatabases;
     }
 
-    public String getMsgMigrationUnknow() {
-        return msgMigrationUnknow;
+    public String getMsgMigrationUnknown() {
+        return msgMigrationUnknown;
     }
 
     public String getMsgCantSeeOthers() {

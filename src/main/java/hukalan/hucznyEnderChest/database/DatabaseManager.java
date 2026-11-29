@@ -1,11 +1,14 @@
 package hukalan.hucznyEnderChest.database;
 
-import hukalan.hucznyEnderChest.Main;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import hukalan.hucznyEnderChest.util.ItemStackSerializer;
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
@@ -17,12 +20,13 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.logging.Level;
 
 public class DatabaseManager {
 
-    private final Main plugin;
+    private final Plugin plugin;
     private DatabaseType currentType;
-    private Connection connection;
+    private volatile HikariDataSource dataSource;
     private volatile boolean functional = false;
     private BukkitTask reconnectTask;
 
@@ -33,19 +37,17 @@ public class DatabaseManager {
     private String mysqlUser;
     private String mysqlPassword;
 
-    public DatabaseManager(Main plugin) {
+    public DatabaseManager(Plugin plugin) {
         this.plugin = plugin;
     }
 
     public void init() {
-        // Load database config from database.yml
         File dbFile = new File(plugin.getDataFolder(), "database.yml");
         if (!dbFile.exists()) {
             plugin.saveResource("database.yml", false);
         }
         FileConfiguration dbConfig = YamlConfiguration.loadConfiguration(dbFile);
 
-        // Load defaults from jar
         InputStream defStream = plugin.getResource("database.yml");
         if (defStream != null) {
             YamlConfiguration defCfg = YamlConfiguration.loadConfiguration(new InputStreamReader(defStream, StandardCharsets.UTF_8));
@@ -90,12 +92,30 @@ public class DatabaseManager {
     }
 
     private synchronized void connect() throws SQLException, ClassNotFoundException {
-        if (connection != null && !connection.isClosed()) {
-            try { connection.close(); } catch (Exception ignored) {}
-        }
+        closeDataSource();
 
-        connection = createConnection(currentType, getDatabaseFile(), mysqlHost, mysqlPort, mysqlDb, mysqlUser, mysqlPassword);
-        initTables(connection, currentType);
+        HikariDataSource pool = createDataSource(currentType, getDatabaseFile(), mysqlHost, mysqlPort, mysqlDb, mysqlUser, mysqlPassword);
+        try (Connection conn = pool.getConnection()) {
+            if (currentType == DatabaseType.SQLITE) {
+                try (Statement s = conn.createStatement()) {
+                    s.execute("PRAGMA journal_mode=WAL;");
+                }
+            }
+            initTables(conn);
+        } catch (SQLException e) {
+            pool.close();
+            throw e;
+        }
+        this.dataSource = pool;
+    }
+
+    private synchronized void closeDataSource() {
+        if (dataSource != null && !dataSource.isClosed()) {
+            try {
+                dataSource.close();
+            } catch (Exception ignored) {}
+        }
+        dataSource = null;
     }
 
     private void startReconnectTask() {
@@ -104,7 +124,7 @@ public class DatabaseManager {
         }
 
         reconnectTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
-            if (functional && isConnectionAlive()) {
+            if (functional && dataSource != null && !dataSource.isClosed()) {
                 return;
             }
             try {
@@ -112,6 +132,9 @@ public class DatabaseManager {
                 connect();
                 functional = true;
                 plugin.getLogger().info("Successfully connected to MySQL database!");
+                if (reconnectTask != null) {
+                    reconnectTask.cancel();
+                }
             } catch (Exception e) {
                 functional = false;
                 plugin.getLogger().warning("MySQL reconnect attempt failed: " + e.getMessage());
@@ -127,49 +150,39 @@ public class DatabaseManager {
         return new File(dataFolder, dbFileName);
     }
 
-    public synchronized boolean isFunctional() {
-        if (!functional || connection == null) {
+    public boolean isFunctional() {
+        HikariDataSource pool = this.dataSource;
+        if (!functional || pool == null || pool.isClosed()) {
             return false;
         }
 
-        try {
-            if (connection.isClosed()) {
+        if (currentType == DatabaseType.SQLITE) {
+            File file = getDatabaseFile();
+            if (!file.exists()) {
                 functional = false;
-                if (currentType == DatabaseType.MYSQL) startReconnectTask();
                 return false;
             }
-
-            if (currentType == DatabaseType.SQLITE) {
-                File file = getDatabaseFile();
-                if (!file.exists()) {
-                    functional = false;
-                    return false;
-                }
-            } else if (currentType == DatabaseType.H2) {
-                File file = getDatabaseFile();
-                String base = file.getAbsolutePath().replace(".db", "");
-                File mvFile = new File(base + ".mv.db");
-                if (!file.exists() && !mvFile.exists()) {
-                    functional = false;
-                    return false;
-                }
+        } else if (currentType == DatabaseType.H2) {
+            File file = getDatabaseFile();
+            String base = file.getAbsolutePath().replace(".db", "");
+            File mvFile = new File(base + ".mv.db");
+            if (!file.exists() && !mvFile.exists()) {
+                functional = false;
+                return false;
             }
-            return true;
-        } catch (SQLException e) {
-            functional = false;
-            return false;
         }
+        return true;
     }
 
-    private boolean isConnectionAlive() {
-        try {
-            return connection != null && !connection.isClosed() && connection.isValid(2);
-        } catch (Exception e) {
-            return false;
+    private Connection getConnection() throws SQLException {
+        HikariDataSource pool = this.dataSource;
+        if (!isFunctional() || pool == null) {
+            throw new SQLException("Database is not functional or disconnected");
         }
+        return pool.getConnection();
     }
 
-    private static void initTables(Connection conn, DatabaseType type) throws SQLException {
+    private static void initTables(Connection conn) throws SQLException {
         try (Statement s = conn.createStatement()) {
             s.execute("CREATE TABLE IF NOT EXISTS enderchests (`UUID` VARCHAR(36) NOT NULL, `CHEST_ID` INT NOT NULL DEFAULT 1, `ROWS` INT, `CONTENTS` LONGTEXT, PRIMARY KEY (`UUID`, `CHEST_ID`));");
             s.execute("CREATE TABLE IF NOT EXISTS players (`UUID` VARCHAR(36) NOT NULL PRIMARY KEY, `NAME` VARCHAR(32) NOT NULL);");
@@ -184,37 +197,74 @@ public class DatabaseManager {
         }
     }
 
-    public static Connection createConnection(DatabaseType type, File file, String host, int port, String db, String user, String pass)
-            throws SQLException, ClassNotFoundException {
+    private static HikariDataSource createDataSource(DatabaseType type, File file, String host, int port, String db, String user, String pass)
+            throws ClassNotFoundException {
+        HikariConfig config = new HikariConfig();
+        config.setPoolName("HucznyEnderChest-" + type.name());
+
         switch (type) {
-            case H2: {
+            case H2 -> {
                 Class.forName("org.h2.Driver");
                 String basePath = file.getAbsolutePath().replace(".db", "");
-                String url = "jdbc:h2:" + basePath + ";MODE=MySQL;NON_KEYWORDS=KEY,VALUE;AUTO_SERVER=TRUE";
-                return DriverManager.getConnection(url);
+                config.setDriverClassName("org.h2.Driver");
+                config.setJdbcUrl("jdbc:h2:" + basePath + ";MODE=MySQL;NON_KEYWORDS=KEY,VALUE;AUTO_SERVER=TRUE");
+                config.setMaximumPoolSize(5);
+                config.setMinimumIdle(1);
+                config.setConnectionTimeout(10000L);
             }
-            case SQLITE: {
+            case SQLITE -> {
                 Class.forName("org.sqlite.JDBC");
-                String url = "jdbc:sqlite:" + file.getAbsolutePath();
-                return DriverManager.getConnection(url);
+                config.setDriverClassName("org.sqlite.JDBC");
+                config.setJdbcUrl("jdbc:sqlite:" + file.getAbsolutePath());
+                // SQLite allows one writer at a time; pool size 1 avoids SQLITE_BUSY
+                config.setMaximumPoolSize(1);
+                config.setConnectionInitSql("PRAGMA busy_timeout=5000;");
+                config.setConnectionTimeout(10000L);
             }
-            case MYSQL: {
+            case MYSQL -> {
                 Class.forName("com.mysql.cj.jdbc.Driver");
-                String url = "jdbc:mysql://" + host + ":" + port + "/" + db + "?autoReconnect=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8";
-                return DriverManager.getConnection(url, user, pass);
+                config.setDriverClassName("com.mysql.cj.jdbc.Driver");
+                config.setJdbcUrl("jdbc:mysql://" + host + ":" + port + "/" + db + "?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8");
+                config.setUsername(user);
+                config.setPassword(pass);
+                config.setMaximumPoolSize(10);
+                config.setMinimumIdle(2);
+                config.setConnectionTimeout(10000L);
+                config.setMaxLifetime(1800000L);
+                config.setKeepaliveTime(300000L);
+                config.addDataSourceProperty("cachePrepStmts", "true");
+                config.addDataSourceProperty("prepStmtCacheSize", "250");
+                config.addDataSourceProperty("prepStmtCacheSqlLimit", "2048");
             }
-            default:
-                throw new IllegalArgumentException("Unknown database type: " + type);
+            default -> throw new IllegalArgumentException("Unknown database type: " + type);
         }
+
+        return new HikariDataSource(config);
     }
 
-    public synchronized ItemStack[] loadChest(UUID uuid, int chestId, int defaultSize) throws Exception {
-        if (!isFunctional()) {
-            throw new SQLException("Database is not functional or disconnected");
-        }
+    private static Connection createDirectConnection(DatabaseType type, File file, String host, int port, String db, String user, String pass)
+            throws SQLException, ClassNotFoundException {
+        return switch (type) {
+            case H2 -> {
+                Class.forName("org.h2.Driver");
+                String basePath = file.getAbsolutePath().replace(".db", "");
+                yield DriverManager.getConnection("jdbc:h2:" + basePath + ";MODE=MySQL;NON_KEYWORDS=KEY,VALUE;AUTO_SERVER=TRUE");
+            }
+            case SQLITE -> {
+                Class.forName("org.sqlite.JDBC");
+                yield DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
+            }
+            case MYSQL -> {
+                Class.forName("com.mysql.cj.jdbc.Driver");
+                yield DriverManager.getConnection("jdbc:mysql://" + host + ":" + port + "/" + db + "?autoReconnect=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8", user, pass);
+            }
+        };
+    }
 
+    public ItemStack[] loadChest(UUID uuid, int chestId, int defaultSize) throws Exception {
         String sql = "SELECT CONTENTS FROM enderchests WHERE `UUID`=? AND `CHEST_ID`=?";
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, uuid.toString());
             ps.setInt(2, chestId);
             try (ResultSet rs = ps.executeQuery()) {
@@ -225,18 +275,15 @@ public class DatabaseManager {
             }
         }
         ItemStack[] empty = new ItemStack[defaultSize];
-        for (int i = 0; i < defaultSize; i++) empty[i] = new ItemStack(org.bukkit.Material.AIR);
+        for (int i = 0; i < defaultSize; i++) empty[i] = new ItemStack(Material.AIR);
         return empty;
     }
 
-    public synchronized Map<Integer, ItemStack[]> loadAllChests(UUID uuid) throws Exception {
-        if (!isFunctional()) {
-            throw new SQLException("Database is not functional or disconnected");
-        }
-
+    public Map<Integer, ItemStack[]> loadAllChests(UUID uuid) throws Exception {
         Map<Integer, ItemStack[]> result = new HashMap<>();
         String sql = "SELECT `CHEST_ID`, `CONTENTS` FROM enderchests WHERE `UUID`=?";
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, uuid.toString());
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -249,11 +296,7 @@ public class DatabaseManager {
         return result;
     }
 
-    public synchronized void saveChest(UUID uuid, String name, int chestId, int rows, ItemStack[] items) throws Exception {
-        if (!isFunctional()) {
-            throw new SQLException("Database is not functional or disconnected");
-        }
-
+    public void saveChest(UUID uuid, String name, int chestId, int rows, ItemStack[] items) throws Exception {
         String serialized = ItemStackSerializer.serialize(items);
         String chestSql;
         String playerSql;
@@ -269,19 +312,21 @@ public class DatabaseManager {
             playerSql = "INSERT INTO players (`UUID`, `NAME`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `NAME`=VALUES(`NAME`)";
         }
 
-        try (PreparedStatement ps = connection.prepareStatement(chestSql)) {
-            ps.setString(1, uuid.toString());
-            ps.setInt(2, chestId);
-            ps.setInt(3, rows);
-            ps.setString(4, serialized);
-            ps.executeUpdate();
-        }
+        try (Connection conn = getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement(chestSql)) {
+                ps.setString(1, uuid.toString());
+                ps.setInt(2, chestId);
+                ps.setInt(3, rows);
+                ps.setString(4, serialized);
+                ps.executeUpdate();
+            }
 
-        if (name != null) {
-            try (PreparedStatement ps2 = connection.prepareStatement(playerSql)) {
-                ps2.setString(1, uuid.toString());
-                ps2.setString(2, name);
-                ps2.executeUpdate();
+            if (name != null) {
+                try (PreparedStatement ps2 = conn.prepareStatement(playerSql)) {
+                    ps2.setString(1, uuid.toString());
+                    ps2.setString(2, name);
+                    ps2.executeUpdate();
+                }
             }
         }
     }
@@ -292,10 +337,14 @@ public class DatabaseManager {
             Connection destConn = null;
             boolean success = false;
             try {
-                srcConn = createConnection(from, getDatabaseFile(), mysqlHost, mysqlPort, mysqlDb, mysqlUser, mysqlPassword);
-                destConn = createConnection(to, getDatabaseFile(), mysqlHost, mysqlPort, mysqlDb, mysqlUser, mysqlPassword);
+                srcConn = (from == currentType && isFunctional())
+                        ? getConnection()
+                        : createDirectConnection(from, getDatabaseFile(), mysqlHost, mysqlPort, mysqlDb, mysqlUser, mysqlPassword);
+                destConn = (to == currentType && isFunctional())
+                        ? getConnection()
+                        : createDirectConnection(to, getDatabaseFile(), mysqlHost, mysqlPort, mysqlDb, mysqlUser, mysqlPassword);
 
-                initTables(destConn, to);
+                initTables(destConn);
 
                 String selectChests = "SELECT `UUID`, `CHEST_ID`, `ROWS`, `CONTENTS` FROM enderchests";
                 String insertChests;
@@ -341,8 +390,7 @@ public class DatabaseManager {
 
                 success = true;
             } catch (Exception e) {
-                plugin.getLogger().severe("Migration error from " + from + " to " + to + ": " + e.getMessage());
-                e.printStackTrace();
+                plugin.getLogger().log(Level.SEVERE, "Migration error from " + from + " to " + to + ": " + e.getMessage(), e);
                 success = false;
             } finally {
                 if (srcConn != null) {
@@ -361,27 +409,18 @@ public class DatabaseManager {
         if (reconnectTask != null) {
             reconnectTask.cancel();
         }
-        if (connection != null) {
-            try { connection.close(); } catch (SQLException ignored) {}
-        }
+        closeDataSource();
     }
 
-    public synchronized boolean hasPlayer(String name) {
-        if (!isFunctional() || name == null) return false;
-        String sql = "SELECT 1 FROM players WHERE LOWER(`NAME`)=LOWER(?) LIMIT 1";
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setString(1, name);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) return true;
-            }
-        } catch (Exception ignored) {}
-        return false;
+    public boolean hasPlayer(String name) {
+        return getPlayerUuid(name) != null;
     }
 
-    public synchronized UUID getPlayerUuid(String name) {
+    public UUID getPlayerUuid(String name) {
         if (!isFunctional() || name == null) return null;
         String sql = "SELECT `UUID` FROM players WHERE LOWER(`NAME`)=LOWER(?) LIMIT 1";
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, name);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
@@ -392,20 +431,22 @@ public class DatabaseManager {
         return null;
     }
 
-    public synchronized boolean hasPlayerData(UUID uuid) {
+    public boolean hasPlayerData(UUID uuid) {
         if (!isFunctional() || uuid == null) return false;
         String sql = "SELECT 1 FROM players WHERE `UUID`=? LIMIT 1";
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setString(1, uuid.toString());
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) return true;
-            }
-        } catch (Exception ignored) {}
         String sql2 = "SELECT 1 FROM enderchests WHERE `UUID`=? LIMIT 1";
-        try (PreparedStatement ps = connection.prepareStatement(sql2)) {
-            ps.setString(1, uuid.toString());
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) return true;
+        try (Connection conn = getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, uuid.toString());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) return true;
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement(sql2)) {
+                ps.setString(1, uuid.toString());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) return true;
+                }
             }
         } catch (Exception ignored) {}
         return false;

@@ -1,6 +1,6 @@
 package hukalan.hucznyEnderChest.config;
 
-import hukalan.hucznyEnderChest.Main;
+import org.bukkit.plugin.Plugin;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -21,10 +21,10 @@ public class LangMigrator {
     private static final String MODRINTH_LINK = "[&aModrinth](https://modrinth.com/plugin/hucznyenderchest/version/{new})";
     private static final String GITHUB_LINK = "[&fGitHub](https://github.com/hxnrys/HucznyEnderChest/releases/tag/{new})";
 
-    private final Main plugin;
+    private final Plugin plugin;
     private final Logger log;
 
-    public LangMigrator(Main plugin) {
+    public LangMigrator(Plugin plugin) {
         this.plugin = plugin;
         this.log = plugin.getLogger();
     }
