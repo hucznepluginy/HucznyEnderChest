@@ -6,6 +6,7 @@ import hukalan.hucznyEnderChest.config.SelectorPageConfig;
 import hukalan.hucznyEnderChest.gui.EnderChestHolder;
 import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.gui.SelectorHolder;
+import hukalan.hucznyEnderChest.search.SignSearchManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -35,12 +36,18 @@ public class EnderChestListener implements Listener {
     private final Plugin plugin;
     private final ConfigManager configManager;
     private final MenuManager menuManager;
+    private final SignSearchManager signSearchManager;
     private final Map<UUID, Long> clickCooldowns = new HashMap<>();
 
     public EnderChestListener(Plugin plugin, ConfigManager configManager, MenuManager menuManager) {
+        this(plugin, configManager, menuManager, null);
+    }
+
+    public EnderChestListener(Plugin plugin, ConfigManager configManager, MenuManager menuManager, SignSearchManager signSearchManager) {
         this.plugin = plugin;
         this.configManager = configManager;
         this.menuManager = menuManager;
+        this.signSearchManager = signSearchManager;
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -155,7 +162,15 @@ public class EnderChestListener implements Listener {
                         }
                     }
                 } else if ("mainmenu".equalsIgnoreCase(action)) {
-                    menuManager.switchToSelector(player, holder, topInv);
+                    if (!configManager.isSelectorEnabled()) {
+                        player.closeInventory();
+                    } else {
+                        menuManager.switchToSelector(player, holder, topInv);
+                    }
+                } else if ("search".equalsIgnoreCase(action)) {
+                    if (signSearchManager != null) {
+                        signSearchManager.openSearchSign(player, holder, topInv);
+                    }
                 }
                 return;
             }

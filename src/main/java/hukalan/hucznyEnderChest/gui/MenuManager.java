@@ -84,6 +84,11 @@ public class MenuManager {
             return;
         }
 
+        if (!configManager.isSelectorEnabled()) {
+            openDirectFirstChest(viewer, targetUuid, targetName, unlockMode, preloadedPermissions, fromGuiSwitch);
+            return;
+        }
+
         List<SelectorPageConfig> pages = configManager.getSelectorPages();
         if (pages.isEmpty()) {
             clearTransitioning(viewer.getUniqueId());
@@ -216,7 +221,50 @@ public class MenuManager {
                 currentHolder.isUnlockMode(), currentHolder.getCachedPermissions(), true);
     }
 
-    private void saveChestBeforeGuiSwitch(Player viewer, EnderChestHolder holder, Inventory inv) {
+    private void openDirectFirstChest(Player viewer, UUID targetUuid, String targetName, boolean unlockMode,
+                                      Map<String, Boolean> preloadedPermissions, boolean fromGuiSwitch) {
+        int firstChestId = configManager.getFirstChestId();
+        EnderChestConfig firstCfg = configManager.getChestConfig(firstChestId);
+        if (firstCfg == null) {
+            clearTransitioning(viewer.getUniqueId());
+            plugin.getLogger().warning("No enderchest sections defined in config.yml!");
+            return;
+        }
+
+        if (unlockMode || Bukkit.getPlayer(targetUuid) != null
+                || (preloadedPermissions != null && !preloadedPermissions.isEmpty())) {
+            boolean hasAccess = unlockMode
+                    || hasLiveOrCachedPermission(targetUuid, preloadedPermissions, firstCfg.getPermissionNode());
+            if (hasAccess) {
+                openChest(viewer, targetUuid, targetName, firstChestId, false, unlockMode, preloadedPermissions, fromGuiSwitch);
+            } else {
+                clearTransitioning(viewer.getUniqueId());
+                playCSound(viewer, configManager.getSoundClickLocked());
+                ChatUtil.sendMessage(viewer, configManager.getMsgCantOpen());
+            }
+            return;
+        }
+
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            Map<String, Boolean> resolved = resolveAllTargetPermissions(targetUuid);
+            boolean hasAccess = hasLiveOrCachedPermission(targetUuid, resolved, firstCfg.getPermissionNode());
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!viewer.isOnline()) {
+                    clearTransitioning(viewer.getUniqueId());
+                    return;
+                }
+                if (hasAccess) {
+                    openChest(viewer, targetUuid, targetName, firstChestId, false, false, resolved, fromGuiSwitch);
+                } else {
+                    clearTransitioning(viewer.getUniqueId());
+                    playCSound(viewer, configManager.getSoundClickLocked());
+                    ChatUtil.sendMessage(viewer, configManager.getMsgCantOpen());
+                }
+            });
+        });
+    }
+
+    public void saveChestBeforeGuiSwitch(Player viewer, EnderChestHolder holder, Inventory inv) {
         transitioningPlayers.add(viewer.getUniqueId());
         ItemStack[] snapshot = EnderChestHolder.snapshotContents(holder, inv);
         String currentKey = chestKey(holder.getOwnerUuid(), holder.getChestId());
@@ -352,6 +400,8 @@ public class MenuManager {
                             }
                         } else if ("mainmenu".equalsIgnoreCase(act)) {
                             inv.setItem(slot, configManager.getChestMainMenu().createItemStack(null));
+                        } else if ("search".equalsIgnoreCase(act)) {
+                            inv.setItem(slot, configManager.getChestSearch().createItemStack(null));
                         }
                     }
 
@@ -429,7 +479,7 @@ public class MenuManager {
         }
     }
 
-    private CompletableFuture<Void> getPendingSavesForPlayer(UUID targetUuid) {
+    public CompletableFuture<Void> getPendingSavesForPlayer(UUID targetUuid) {
         String prefix = targetUuid.toString() + ":";
         List<CompletableFuture<Void>> playerSaves = new ArrayList<>();
         synchronized (pendingSaves) {

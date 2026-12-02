@@ -2,25 +2,30 @@ package hukalan.hucznyEnderChest.config;
 
 import org.bukkit.plugin.Plugin;
 
-import java.io.*;
+import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Handles automatic migration of config.yml when the plugin version changes.
  *
  * Logic:
- *  - If config.yml has no "version" key → it was created by v1.0 or v1.1 (unknown)
- *    → back up into backups/unknown/, add missing v1.2 keys, set version: 1.2
- *  - If config.yml has version < 1.2 → back up into backups/v{ver}/, migrate
- *  - If config.yml has version >= 1.2 → nothing to do
- *
- * Future versions: add new else-if blocks for 1.2 → 1.3, etc.
+ *  - No "version" key (v1.0/v1.1 -> "unknown") or version < 1.3:
+ *    -> back up current config/database/sounds/lang files into backups/<old>/
+ *    -> apply missing v1.2 keys (update-checker) if absent
+ *    -> apply missing v1.3 keys (pages.selector.enabled, pages.enderchests.actions.search)
+ *       without modifying existing chest layouts (pages.enderchests.<id>)
+ *    -> update version header to 1.3
  */
 public class ConfigMigrator {
 
-    private static final String TARGET_VERSION = "1.2";
+    private static final String TARGET_VERSION = "1.3";
     private final Plugin plugin;
     private final Logger log;
 
@@ -36,16 +41,14 @@ public class ConfigMigrator {
 
         String content;
         try {
-            content = new String(Files.readAllBytes(configFile.toPath()), StandardCharsets.UTF_8);
+            content = new String(Files.readAllBytes(configFile.toPath()), StandardCharsets.UTF_8)
+                    .replace("\r\n", "\n");
         } catch (IOException e) {
             log.severe("[ConfigMigrator] Cannot read config.yml: " + e.getMessage());
             return;
         }
 
-        // Detect current version via simple string search
         String detectedVersion = detectVersion(content);
-
-        // Compare versions; null means no version key (pre-1.2)
         if (detectedVersion != null && compareVersions(detectedVersion, TARGET_VERSION) >= 0) {
             return; // already up to date
         }
@@ -53,26 +56,22 @@ public class ConfigMigrator {
         String oldLabel = detectedVersion == null ? "unknown" : detectedVersion;
 
         // --- Create backup in backups/<oldLabel>/ ---
-        File backupsDir = new File(dataFolder, "backups");
-        File backupSlot = new File(backupsDir, oldLabel);
+        File backupSlot = new File(new File(dataFolder, "backups"), oldLabel);
         if (!backupSlot.exists()) backupSlot.mkdirs();
 
-        // Copy all current config files into backup folder
         backupFile(configFile, new File(backupSlot, "config.yml"));
         backupFileIfExists(new File(dataFolder, "database.yml"), new File(backupSlot, "database.yml"));
         backupFileIfExists(new File(dataFolder, "sounds.yml"), new File(backupSlot, "sounds.yml"));
         backupFileIfExists(new File(dataFolder, "lang/en.yml"), new File(backupSlot, "lang/en.yml"));
         backupFileIfExists(new File(dataFolder, "lang/pl.yml"), new File(backupSlot, "lang/pl.yml"));
 
-        // --- Apply text-level patches to config.yml ---
         boolean changed = false;
 
-        // 1. Inject `version: 1.2` at the very top if missing
+        // 1. Update or inject `version: 1.3`
         if (detectedVersion == null) {
             content = "version: " + TARGET_VERSION + " # Don't touch, it's so that the config can now auto-update\n" + content;
             changed = true;
         } else {
-            // Replace the old version line
             content = content.replaceFirst(
                     "(?m)^version:.*$",
                     "version: " + TARGET_VERSION + " # Don't touch, it's so that the config can now auto-update"
@@ -80,7 +79,7 @@ public class ConfigMigrator {
             changed = true;
         }
 
-        // 2. Inject settings.update-checker block if missing
+        // 2. v1.2: settings.update-checker
         if (!content.contains("update-checker:")) {
             String ucBlock =
                     "  # Update Checker section\n" +
@@ -89,13 +88,26 @@ public class ConfigMigrator {
                     "    check-startup: true\n" +
                     "    # Should the plugin send a notification to the admins (players with hucznyenderchest.admin permission) about the new version available?\n" +
                     "    # Otherwise, only the console will see a pop-up\n" +
-                    "    notify: true\n";
+                    "    notify: true";
 
-            // Insert after the `lang:` line inside settings block
             content = content.replaceFirst(
                     "(?m)(^  lang:.*$)",
-                    "$1\n" + ucBlock.stripTrailing()
+                    "$1\n" + Matcher.quoteReplacement(ucBlock)
             );
+            changed = true;
+        }
+
+        // 3. v1.3: pages.selector.enabled
+        String afterSelector = injectSelectorEnabledIfMissing(content);
+        if (!afterSelector.equals(content)) {
+            content = afterSelector;
+            changed = true;
+        }
+
+        // 4. v1.3: pages.enderchests.actions.search (does NOT modify pages.enderchests.<id>!)
+        String afterSearchAction = injectChestSearchActionIfMissing(content);
+        if (!afterSearchAction.equals(content)) {
+            content = afterSearchAction;
             changed = true;
         }
 
@@ -111,7 +123,69 @@ public class ConfigMigrator {
         }
     }
 
-    // -------------------------------------------------------------------------
+    private String injectSelectorEnabledIfMissing(String content) {
+        Matcher selectorMatcher = Pattern.compile("(?m)^  selector:\\s*(?:#.*)?$").matcher(content);
+        if (!selectorMatcher.find()) return content;
+
+        int sectionStart = selectorMatcher.end();
+        // Selector section runs until the next 2-space-indented key under pages: (e.g. `  enderchests:`) or EOF
+        Matcher nextSection = Pattern.compile("(?m)^  [a-zA-Z0-9_-]+:").matcher(content);
+        int sectionEnd = content.length();
+        if (nextSection.find(sectionStart)) {
+            sectionEnd = nextSection.start();
+        }
+
+        String selectorBody = content.substring(sectionStart, sectionEnd);
+        if (Pattern.compile("(?m)^    enabled:").matcher(selectorBody).find()) {
+            return content;
+        }
+
+        String enabledBlock =
+                "\n    # You can disable whole 'selector' thing so players will go directly to the enderchest\n" +
+                "    # This is useful if you have only 1 enderchest or want to skip the selector menu if its ugly or something\n" +
+                "    enabled: true";
+
+        return content.substring(0, sectionStart) + enabledBlock + content.substring(sectionStart);
+    }
+
+    private String injectChestSearchActionIfMissing(String content) {
+        Matcher enderchestsMatcher = Pattern.compile("(?m)^  enderchests:\\s*(?:#.*)?$").matcher(content);
+        if (!enderchestsMatcher.find()) return content;
+
+        Matcher actionsMatcher = Pattern.compile("(?m)^    actions:\\s*(?:#.*)?$").matcher(content);
+        if (!actionsMatcher.find(enderchestsMatcher.end())) return content;
+
+        int actionsStart = actionsMatcher.end();
+        // Actions subsection runs until the next 4-space-indented line under `enderchests:` (key or 4-space comment like `# later...`) or 2-space section or EOF
+        Matcher nextPeer = Pattern.compile("(?m)^(?:    [^ \\n]|  [a-zA-Z0-9_-]+:)").matcher(content);
+        int actionsEnd = content.length();
+        if (nextPeer.find(actionsStart)) {
+            actionsEnd = nextPeer.start();
+        }
+
+        String actionsBody = content.substring(actionsStart, actionsEnd);
+        if (Pattern.compile("(?m)^      search:").matcher(actionsBody).find()) {
+            return content;
+        }
+
+        String searchBlock =
+                "      # fourth action type \"search\"\n" +
+                "      # opens a sign to search items inside your enderchests\n" +
+                "      search:\n" +
+                "        material: OAK_SIGN\n" +
+                "        displayname: \"&eSearch Item\"\n" +
+                "        lore:\n" +
+                "        - \"&7You can search by &fitem name\"\n" +
+                "        - \"\"\n" +
+                "        - \"&7Click, to &ftype &7something to &fsearch&7!\"\n" +
+                "        glowing: false\n";
+
+        String prefix = content.substring(0, actionsEnd);
+        if (!prefix.endsWith("\n")) {
+            searchBlock = "\n" + searchBlock;
+        }
+        return prefix + searchBlock + content.substring(actionsEnd);
+    }
 
     /** Reads the "version: X.Y" line from raw YAML text. Returns null if absent. */
     private String detectVersion(String content) {
@@ -119,7 +193,6 @@ public class ConfigMigrator {
             String trimmed = line.trim();
             if (trimmed.startsWith("version:")) {
                 String val = trimmed.substring("version:".length()).trim();
-                // Strip inline comment
                 int commentIdx = val.indexOf('#');
                 if (commentIdx >= 0) val = val.substring(0, commentIdx).trim();
                 if (!val.isEmpty()) return val;
@@ -128,10 +201,6 @@ public class ConfigMigrator {
         return null;
     }
 
-    /**
-     * Compares two dot-separated version strings.
-     * Returns negative if a < b, 0 if equal, positive if a > b.
-     */
     private int compareVersions(String a, String b) {
         String[] pa = a.split("[.\\-]");
         String[] pb = b.split("[.\\-]");

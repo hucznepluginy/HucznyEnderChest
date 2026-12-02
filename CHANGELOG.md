@@ -4,6 +4,34 @@ Dokumentacja zmian w poszczególnych wersjach pluginu wraz z mapą kluczy konfig
 
 ---
 
+## v1.3 (2026-12-02)
+
+### Nowe funkcje
+- **Opcja wyłączenia menu wyboru (`pages.selector.enabled`):**
+  - Wyłączenie `pages.selector.enabled: false` pomija Selector i otwiera bezpośrednio pierwszy skonfigurowany enderchest z `pages.enderchests` (z zachowaniem kolejności definicji w configu, z obsługą uprawnień i `-unlock`).
+  - Przycisk `mainmenu` w otwartym endercheście zamyka GUI, gdy Selector jest wyłączony.
+- **Wyszukiwarka przedmiotów z poziomu GUI (`pages.enderchests.actions.search`):**
+  - Nowy typ przycisku akcji `search` (`OAK_SIGN`), który otwiera natywną tabliczkę edycji tekstu w Minecrafcie (bez ProtocolLib i bez NMS, na tymczasowym bloku powietrza przywracanym natychmiast po wpisaniu frazy lub wyjściu).
+  - Wyszukuje przedmioty po nazwie/ID materiału (np. `grass` -> `minecraft:grass_block`, `minecraft:tall_grass`) oraz po niepustym `displayname` we wszystkich dostępnych skrzyniach celu, z pominięciem zawartości Shulker Boxów.
+  - Wyniki wypisywane są na czacie z konfigurowalnymi placeholderami (`%item_name%`, `%item_id%`, `%enderchest_id%`, `%enderchest_name%`, `%slot%`).
+- **Globalna komenda `/aenderchest search` (`/aec search`) dla administratorów:**
+  - Obsługa argumentów w dowolnej kolejności: fraza (lub przedmiot trzymany w łapce przy braku frazy), flaga strict (`-strict` / z `lang`) sprawdzająca pełną zgodność NBT/ItemMeta, oraz flaga shulker (`-seeinsideshulker` / z `lang`) przeszukująca również zawartość Shulker Boxów.
+  - Asynchroniczne skanowanie bazy danych w paczkach (`DatabaseManager.loadChestsForBatch`) połączone ze stanem żywych ekwipunków, z konfigurowalnym BossBarem postępu przy dłuższych operacjach (`color`, `type`, `value`, `text` z `%time_elapsed%`, `%progress_searched%`, `%progress_total%`, `%progress_percentage%`).
+
+### Zmiany w konfiguracji (v1.3)
+- **`config.yml` (nowe klucze, `version: 1.3`):**
+  - `pages.selector.enabled` (domyślnie: `true`)
+  - `pages.enderchests.actions.search` (`material`, `displayname`, `lore`, `glowing`)
+  - Domyślny układ `pages.enderchests.<id>` w świeżym configu ma przycisk `"search"` w slocie `48` (migrator dodaje tylko definicję akcji `actions.search` bez nadpisywania istniejących GUI graczy).
+- **`lang/en.yml` i `lang/pl.yml` (nowe klucze):**
+  - `commands.search`, `commands.search-strict`, `commands.search-shulker`
+  - `messages.search.player.*` (`sign`, `not-found`, `success.*`)
+  - `messages.search.admin.*` (`not-found`, `progress.bossbar.*`, `success.*`)
+- **`plugin.yml` / `pom.xml`:**
+  - Zaktualizowano `version` do `1.3`.
+
+---
+
 ## v1.2.1 (2026-11-29)
 
 ### Poprawki błędów i stabilność (bez zmian w strukturze `config.yml` / `lang/*.yml` — pozostaje `version: 1.2`)
@@ -94,3 +122,4 @@ Dokumentacja zmian w poszczególnych wersjach pluginu wraz z mapą kluczy konfig
 |---|---|---|---|
 | `v1.0` / `v1.1` | brak klucza `version` (`unknown`) | struktura bazowa (`protect`, `settings.listen-to-block`, `settings.lang`, `pages`) | `commands.*`, `messages.help/usage/database-not-loaded/blacklist/reload/migration/permission` |
 | `v1.2` / `v1.2.1` | `version: 1.2` | `version: 1.2`, `settings.update-checker.check-startup`, `settings.update-checker.notify` | `messages.update` |
+| `v1.3` | `version: 1.3` | `version: 1.3`, `pages.selector.enabled`, `pages.enderchests.actions.search` | `commands.search*`, `messages.search.*` |

@@ -11,6 +11,8 @@ import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.listener.AdminJoinListener;
 import hukalan.hucznyEnderChest.listener.EnderChestListener;
 import hukalan.hucznyEnderChest.metrics.MetricsManager;
+import hukalan.hucznyEnderChest.search.SearchService;
+import hukalan.hucznyEnderChest.search.SignSearchManager;
 import hukalan.hucznyEnderChest.update.UpdateChecker;
 import org.bukkit.Bukkit;
 import org.bukkit.command.PluginCommand;
@@ -24,6 +26,8 @@ public class Main extends JavaPlugin {
     private DatabaseManager databaseManager;
     private MenuManager menuManager;
     private UpdateChecker updateChecker;
+    private SearchService searchService;
+    private SignSearchManager signSearchManager;
 
     @Override
     public void onEnable() {
@@ -49,6 +53,8 @@ public class Main extends JavaPlugin {
         this.databaseManager.init();
 
         this.menuManager = new MenuManager(this, configManager, databaseManager);
+        this.searchService = new SearchService(this, configManager, databaseManager, menuManager);
+        this.signSearchManager = new SignSearchManager(this, configManager, menuManager, searchService);
 
         // v1.2: Update Checker
         this.updateChecker = new UpdateChecker(this);
@@ -67,7 +73,7 @@ public class Main extends JavaPlugin {
             enderchestPluginCmd.setTabCompleter(ecCmd);
         }
 
-        AdminEnderChestCommand aecCmd = new AdminEnderChestCommand(this, configManager);
+        AdminEnderChestCommand aecCmd = new AdminEnderChestCommand(this, configManager, searchService);
         PluginCommand aenderchestPluginCmd = getCommand("aenderchest");
         if (aenderchestPluginCmd != null) {
             aenderchestPluginCmd.setExecutor(aecCmd);
@@ -75,7 +81,8 @@ public class Main extends JavaPlugin {
         }
 
         // Listeners
-        Bukkit.getPluginManager().registerEvents(new EnderChestListener(this, configManager, menuManager), this);
+        Bukkit.getPluginManager().registerEvents(new EnderChestListener(this, configManager, menuManager, signSearchManager), this);
+        Bukkit.getPluginManager().registerEvents(signSearchManager, this);
         Bukkit.getPluginManager().registerEvents(new AdminJoinListener(this, updateChecker), this);
 
         getLogger().info("Plugin HucznyEnderChest v" + getDescription().getVersion() + " successfully enabled!");
@@ -83,6 +90,10 @@ public class Main extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (signSearchManager != null) {
+            signSearchManager.cleanupAll();
+        }
+
         if (menuManager != null && databaseManager != null) {
             // Wait for any in-flight async chest saves before flushing open inventories and
             // closing pool

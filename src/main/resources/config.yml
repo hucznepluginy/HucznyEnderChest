@@ -1,4 +1,4 @@
-version: 1.2 # Don't touch, it's so that the config can now auto-update
+version: 1.3 # Don't touch, it's so that the config can now auto-update
 protect:
   # Cooldown between switching from different pages (maybe it will be usefull, maybe it blocks some exploits idk but its cool)
   switch-cooldown: 250
@@ -27,6 +27,9 @@ pages:
   # "selector" is where you select your enderchest,
   # "enderchest" is the actual item-storage menu (which is below selector config)
   selector:
+    # You can disable whole 'selector' thing so players will go directly to the enderchest
+    # This is useful if you have only 1 enderchest or want to skip the selector menu if its ugly or something
+    enabled: true
     # here you can setup how items with type "actions" look
     # more about them later
     actions:
@@ -119,7 +122,7 @@ pages:
   # you can edit how do the enderchests show up in the selector menu
   # but also how an acutal opened enderchest look!
   enderchests:
-    # actions item type is the same as before
+    # actions item type is the same as before but with some other types
     actions:
       back:
         first:
@@ -145,13 +148,23 @@ pages:
           lore:
           - "&7Click, to go to page &f%next%"
           glowing: false
-      # but we also have third action type "mainmenu"
+      # third action type "mainmenu"
       # it just goes back from the "enderchest" page to the "selector" page
       mainmenu:
         material: NETHER_STAR
         displayname: "&eMain menu"
         lore:
         - "&7Click, to go to the &fmain menu&7!"
+        glowing: false
+      # fourth action type "search"
+      # opens a sign that you can 
+      search:
+        material: OAK_SIGN
+        displayname: "&eSearch Item"
+        lore:
+        - "&7You can search by &fitem name"
+        - ""
+        - "&7Click, to &ftype &7something to &fsearch&7!"
         glowing: false
     # later in the config you can use {STATUS_STORAGE}
     # to quick show how much items are in the enderchest
@@ -195,10 +208,11 @@ pages:
         items:
           - 0;44
         decoration:
-          46;48: BLACK_STAINED_GLASS_PANE
+          46;47: BLACK_STAINED_GLASS_PANE
           50;53: BLACK_STAINED_GLASS_PANE
         actions:
           45: "previous"
+          48: "search"
           49: "mainmenu"
           53: "next"
     # and then its the same for every enderchest(s) id(s)...
@@ -223,10 +237,11 @@ pages:
         items:
           - 0;44
         decoration:
-          46;48: BLACK_STAINED_GLASS_PANE
+          46;47: BLACK_STAINED_GLASS_PANE
           50;53: BLACK_STAINED_GLASS_PANE
         actions:
           45: "previous"
+          48: "search"
           49: "mainmenu"
           53: "next"
     7;9:
@@ -250,10 +265,11 @@ pages:
         items:
           - 0;44
         decoration:
-          46;48: BLACK_STAINED_GLASS_PANE
+          46;47: BLACK_STAINED_GLASS_PANE
           50;53: BLACK_STAINED_GLASS_PANE
         actions:
           45: "previous"
+          48: "search"
           49: "mainmenu"
           53: "next"
     10;12:
@@ -277,10 +293,11 @@ pages:
         items:
           - 0;44
         decoration:
-          46;48: BLACK_STAINED_GLASS_PANE
+          46;47: BLACK_STAINED_GLASS_PANE
           50;53: BLACK_STAINED_GLASS_PANE
         actions:
           45: "previous"
+          48: "search"
           49: "mainmenu"
           53: "next"
     13;15:
@@ -304,10 +321,11 @@ pages:
         items:
           - 0;44
         decoration:
-          46;48: BLACK_STAINED_GLASS_PANE
+          46;47: BLACK_STAINED_GLASS_PANE
           50;53: BLACK_STAINED_GLASS_PANE
         actions:
           45: "previous"
+          48: "search"
           49: "mainmenu"
           53: "next"
     16;18:
@@ -331,9 +349,10 @@ pages:
         items:
           - 0;44
         decoration:
-          46;48: BLACK_STAINED_GLASS_PANE
+          46;47: BLACK_STAINED_GLASS_PANE
           50;53: BLACK_STAINED_GLASS_PANE
         actions:
           45: "previous"
+          48: "search"
           49: "mainmenu"
           53: "next"

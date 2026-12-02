@@ -4,6 +4,9 @@ commands:
   help: "help"
   migration: "migration"
   reload: "reload"
+  search: "search"
+  search-strict: "-strict"
+  search-shulker: "-seeinsideshulker"
 # Messages Settings
 messages:
   # if someone types /ec it opens up their enderchest OR someone other's
@@ -14,6 +17,7 @@ messages:
     - ""
     - "&7 &8» &e/aec &7help &8- &fShows this message"
     - "&7 &8» &e/aec &7migration [old format] [new format] &8- &fEasily migrate files from one format to another &8(H2, SQLite, MySQL)"
+    - "&7 &8» &e/aec &7search [item] [-strict] [-seeinsideshulker] &8- &fSearches all players' enderchests for matching items"
     - "&7 &8» &e/aec &7reload &8- &fReloads the config &8(any database-change in the config requires restart!)"
     - ""
   usage:
@@ -44,3 +48,36 @@ messages:
     cant-use-fast-command: "&8» &7You don't have access to use the &f/enderchest &7command."
     cant-use-commands: "&8» &7You don't have access to use this command."
     cant-use-unlock: "&8» &7You don't have access to use this function."
+  search:
+    player:
+      sign:
+        - ""
+        - "^^^^^^^^"
+        - "Enter phrase"
+        - "To search"
+      not-found: "&8» &7No items were found with that name."
+      success:
+        title: "&7\n&8----[ &6&lSEARCH RESULTS:&r &8]----\n&7"
+        # %item_name%, %item_id%
+        # %enderchest_id%, %enderchest_name%
+        # %lot%
+        results: "&8» &e%item_name% &8| &eEnderchest: &f%enderchest_id% &eSlot&8: &f%slot% &7"
+        footer: "&7"
+    admin:
+      usage: "&8» &7Hold an item in your hand or provide a search phrase: &c/aec search [item]"
+      not-found: "&8» &7No items were found with that name."
+      progress:
+        bossbar:
+          color: "YELLOW"
+          type: "PROGRESS"
+          value: "%progress_percentage%"
+          text: "&7Searching players... &f%time_elapsed% &8| &e%progress_searched%&7/%progress_total% &e%progress_percentage%&7%"
+      success:
+        title: "&7\n&8----[ &6&lSEARCH RESULTS:&r &8]----\n&7"
+        # %item_name%, %item_id%
+        # %enderchest_id%, %enderchest_name%
+        # %lot%
+        per-player:
+          pattern: "&8* &6%player%:\n%results%"
+          results: "&8» &e%item_name% &8| &eEnderchest: &f%enderchest_id% &eSlot&8: &f%slot% &7\n"
+        footer: "&7"

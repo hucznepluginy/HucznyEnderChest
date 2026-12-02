@@ -16,9 +16,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.sql.*;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 
@@ -450,6 +448,64 @@ public class DatabaseManager {
             }
         } catch (Exception ignored) {}
         return false;
+    }
+
+    public Map<UUID, String> loadAllPlayerNames() throws SQLException {
+        Map<UUID, String> names = new HashMap<>();
+        String sql = "SELECT `UUID`, `NAME` FROM players";
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                try {
+                    UUID uuid = UUID.fromString(rs.getString("UUID"));
+                    String name = rs.getString("NAME");
+                    if (name != null) names.put(uuid, name);
+                } catch (IllegalArgumentException ignored) {}
+            }
+        }
+        return names;
+    }
+
+    public Set<UUID> getAllChestOwnerUuids() throws SQLException {
+        Set<UUID> uuids = new LinkedHashSet<>();
+        String sql = "SELECT DISTINCT `UUID` FROM enderchests";
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                try {
+                    uuids.add(UUID.fromString(rs.getString("UUID")));
+                } catch (IllegalArgumentException ignored) {}
+            }
+        }
+        return uuids;
+    }
+
+    public Map<UUID, Map<Integer, ItemStack[]>> loadChestsForBatch(List<UUID> uuids) throws Exception {
+        Map<UUID, Map<Integer, ItemStack[]>> result = new HashMap<>();
+        if (uuids == null || uuids.isEmpty()) return result;
+
+        String placeholders = String.join(",", Collections.nCopies(uuids.size(), "?"));
+        String sql = "SELECT `UUID`, `CHEST_ID`, `CONTENTS` FROM enderchests WHERE `UUID` IN (" + placeholders + ")";
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            for (int i = 0; i < uuids.size(); i++) {
+                ps.setString(i + 1, uuids.get(i).toString());
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    try {
+                        UUID ownerUuid = UUID.fromString(rs.getString("UUID"));
+                        int chestId = rs.getInt("CHEST_ID");
+                        String contents = rs.getString("CONTENTS");
+                        ItemStack[] items = ItemStackSerializer.deserialize(contents, 54);
+                        result.computeIfAbsent(ownerUuid, k -> new HashMap<>()).put(chestId, items);
+                    } catch (IllegalArgumentException ignored) {}
+                }
+            }
+        }
+        return result;
     }
 
     public DatabaseType getCurrentType() {

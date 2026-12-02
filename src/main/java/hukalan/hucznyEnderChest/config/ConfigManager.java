@@ -61,6 +61,27 @@ public class ConfigManager {
     private boolean updateCheckerEnabled;
     private boolean updateCheckerNotify;
 
+    // v1.3 fields
+    private boolean selectorEnabled;
+    private String cmdSearch;
+    private String cmdSearchStrict;
+    private String cmdSearchShulker;
+    private List<String> msgSearchPlayerSign;
+    private String msgSearchPlayerNotFound;
+    private String msgSearchPlayerSuccessTitle;
+    private String msgSearchPlayerSuccessResults;
+    private String msgSearchPlayerSuccessFooter;
+    private String msgSearchAdminUsage;
+    private String msgSearchAdminNotFound;
+    private String searchBossBarColor;
+    private String searchBossBarType;
+    private String searchBossBarValue;
+    private String searchBossBarText;
+    private String msgSearchAdminSuccessTitle;
+    private String msgSearchAdminPerPlayerPattern;
+    private String msgSearchAdminPerPlayerResults;
+    private String msgSearchAdminSuccessFooter;
+
     private ActionItemConfig selectorBackFirst;
     private ActionItemConfig selectorBackDefault;
     private ActionItemConfig selectorNextLast;
@@ -73,12 +94,13 @@ public class ConfigManager {
     private ActionItemConfig chestNextLast;
     private ActionItemConfig chestNextDefault;
     private ActionItemConfig chestMainMenu;
+    private ActionItemConfig chestSearch;
 
     private String storageFull;
     private String storageMid;
     private String storageEmpty;
 
-    private final Map<Integer, EnderChestConfig> chestConfigs = new HashMap<>();
+    private final Map<Integer, EnderChestConfig> chestConfigs = new LinkedHashMap<>();
 
     public ConfigManager(Plugin plugin) {
         this.plugin = plugin;
@@ -171,6 +193,13 @@ public class ConfigManager {
         this.cmdHelp = lang.getString("commands.help", "help");
         this.cmdMigration = lang.getString("commands.migration", "migration");
         this.cmdReload = lang.getString("commands.reload", "reload");
+        this.cmdSearch = lang.getString("commands.search", "search");
+        this.cmdSearchStrict = lang.getString("commands.search-strict", "-strict");
+        String shulkerFlag = lang.getString("commands.search-shulker");
+        if (shulkerFlag == null) {
+            shulkerFlag = lang.getString("commands.serach-shulker", "-seeinsideshulker");
+        }
+        this.cmdSearchShulker = shulkerFlag;
 
         // Messages from lang
         this.msgHelp = lang.getStringList("messages.help");
@@ -201,6 +230,28 @@ public class ConfigManager {
 
         // v1.2: update message
         this.msgUpdate = lang.getStringList("messages.update");
+
+        // v1.3: search messages
+        List<String> signLines = lang.getStringList("messages.search.player.sign");
+        if (signLines.isEmpty()) {
+            signLines = List.of("", "^^^^^^^^", "Enter phrase", "To search");
+        }
+        this.msgSearchPlayerSign = signLines;
+        this.msgSearchPlayerNotFound = lang.getString("messages.search.player.not-found", "§8» §7No items were found with that name.");
+        this.msgSearchPlayerSuccessTitle = lang.getString("messages.search.player.success.title", "§7\n§8----[ §6§lSEARCH RESULTS:§r §8]----\n§7");
+        this.msgSearchPlayerSuccessResults = lang.getString("messages.search.player.success.results", "§8» §e%item_name% §8| §eEnderchest: §f%enderchest_id% §eSlot§8: §f%slot% §7");
+        this.msgSearchPlayerSuccessFooter = lang.getString("messages.search.player.success.footer", "§7");
+
+        this.msgSearchAdminUsage = lang.getString("messages.search.admin.usage", "§8» §7Hold an item in your hand or provide a search phrase: §c/aec search <item>");
+        this.msgSearchAdminNotFound = lang.getString("messages.search.admin.not-found", "§8» §7No items were found with that name.");
+        this.searchBossBarColor = lang.getString("messages.search.admin.progress.bossbar.color", "YELLOW");
+        this.searchBossBarType = lang.getString("messages.search.admin.progress.bossbar.type", "PROGRESS");
+        this.searchBossBarValue = lang.getString("messages.search.admin.progress.bossbar.value", "%progress_percentage%");
+        this.searchBossBarText = lang.getString("messages.search.admin.progress.bossbar.text", "§7Searching players... §f%time_elapsed% §8| §e%progress_searched%§7/%progress_total% §e%progress_percentage%§7%");
+        this.msgSearchAdminSuccessTitle = lang.getString("messages.search.admin.success.title", "§7\n§8----[ §6§lSEARCH RESULTS:§r §8]----\n§7");
+        this.msgSearchAdminPerPlayerPattern = lang.getString("messages.search.admin.success.per-player.pattern", "§8* §6%player%:\n%results%");
+        this.msgSearchAdminPerPlayerResults = lang.getString("messages.search.admin.success.per-player.results", "§8» §e%item_name% §8| §eEnderchest: §f%enderchest_id% §eSlot§8: §f%slot% §7\n");
+        this.msgSearchAdminSuccessFooter = lang.getString("messages.search.admin.success.footer", "§7");
     }
 
     private void saveLangResource(String resourcePath) {
@@ -211,6 +262,7 @@ public class ConfigManager {
     }
 
     private void loadPages(FileConfiguration config) {
+        this.selectorEnabled = config.getBoolean("pages.selector.enabled", true);
         this.selectorBackFirst = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.back.first"), Material.BARRIER, "&cThis is the first page!");
         this.selectorBackDefault = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.back.default"), Material.ARROW, "&cPrevious page!");
         this.selectorNextLast = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.next.last"), Material.BARRIER, "&cThis is the last page!");
@@ -264,6 +316,7 @@ public class ConfigManager {
         this.chestNextLast = ActionItemConfig.fromSection(nextLastSec, Material.BARRIER, "&cThis is the last page!");
         this.chestNextDefault = ActionItemConfig.fromSection(config.getConfigurationSection("pages.enderchests.actions.next.default"), Material.ARROW, "&aNext page!");
         this.chestMainMenu = ActionItemConfig.fromSection(config.getConfigurationSection("pages.enderchests.actions.mainmenu"), Material.NETHER_STAR, "&eMain menu");
+        this.chestSearch = ActionItemConfig.fromSection(config.getConfigurationSection("pages.enderchests.actions.search"), Material.OAK_SIGN, "&eSearch Item");
 
         this.storageFull = config.getString("pages.enderchests.placeholders.status.storage.full", "&cFULL");
         this.storageMid = config.getString("pages.enderchests.placeholders.status.storage.mid", "&e{COUNT}x ITEM(S)");
@@ -510,6 +563,86 @@ public class ConfigManager {
         return chestMainMenu;
     }
 
+    public ActionItemConfig getChestSearch() {
+        return chestSearch;
+    }
+
+    public boolean isSelectorEnabled() {
+        return selectorEnabled;
+    }
+
+    public String getCmdSearch() {
+        return cmdSearch;
+    }
+
+    public String getCmdSearchStrict() {
+        return cmdSearchStrict;
+    }
+
+    public String getCmdSearchShulker() {
+        return cmdSearchShulker;
+    }
+
+    public List<String> getMsgSearchPlayerSign() {
+        return msgSearchPlayerSign;
+    }
+
+    public String getMsgSearchPlayerNotFound() {
+        return msgSearchPlayerNotFound;
+    }
+
+    public String getMsgSearchPlayerSuccessTitle() {
+        return msgSearchPlayerSuccessTitle;
+    }
+
+    public String getMsgSearchPlayerSuccessResults() {
+        return msgSearchPlayerSuccessResults;
+    }
+
+    public String getMsgSearchPlayerSuccessFooter() {
+        return msgSearchPlayerSuccessFooter;
+    }
+
+    public String getMsgSearchAdminUsage() {
+        return msgSearchAdminUsage;
+    }
+
+    public String getMsgSearchAdminNotFound() {
+        return msgSearchAdminNotFound;
+    }
+
+    public String getSearchBossBarColor() {
+        return searchBossBarColor;
+    }
+
+    public String getSearchBossBarType() {
+        return searchBossBarType;
+    }
+
+    public String getSearchBossBarValue() {
+        return searchBossBarValue;
+    }
+
+    public String getSearchBossBarText() {
+        return searchBossBarText;
+    }
+
+    public String getMsgSearchAdminSuccessTitle() {
+        return msgSearchAdminSuccessTitle;
+    }
+
+    public String getMsgSearchAdminPerPlayerPattern() {
+        return msgSearchAdminPerPlayerPattern;
+    }
+
+    public String getMsgSearchAdminPerPlayerResults() {
+        return msgSearchAdminPerPlayerResults;
+    }
+
+    public String getMsgSearchAdminSuccessFooter() {
+        return msgSearchAdminSuccessFooter;
+    }
+
     public String getStorageFull() {
         return storageFull;
     }
@@ -532,6 +665,10 @@ public class ConfigManager {
 
     public int getMaxChestId() {
         return chestConfigs.keySet().stream().max(Integer::compareTo).orElse(1);
+    }
+
+    public int getFirstChestId() {
+        return chestConfigs.isEmpty() ? 1 : chestConfigs.keySet().iterator().next();
     }
 
     // --- Static parsers ---

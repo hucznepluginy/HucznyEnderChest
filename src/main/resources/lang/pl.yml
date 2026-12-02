@@ -4,12 +4,16 @@ commands:
   help: "pomoc"
   migration: "migracja"
   reload: "przeladuj"
+  search: "szukaj"
+  search-strict: "-dokladne"
+  search-shulker: "-czytajshulkery"
 # Messages Settings
 messages:
   help:
     - ""
     - "&7 &8» &e/aec &7pomoc &8- &fWyświetla tą wiadomość"
     - "&7 &8» &e/aec &7migracja [stary format] [nowy format] &8- &fProsta migracja danych z różnymi bazami danych &8(H2, SQLite, MySQL)"
+    - "&7 &8» &e/aec &7szukaj [item] [-dokladne] [-czytajshulkery] &8- &fPrzeszukuje enderchesty wszystkich graczy"
     - "&7 &8» &e/aec &7przeladuj &8- &fPrzeładowuje konfiguracje &8(każde zmiany dot. baz danych wymagają restartu!)"
     - ""
   usage:
@@ -40,3 +44,36 @@ messages:
     cant-use-fast-command: "&8» &7Nie posiadasz odpowiednich uprawnień do komendy &f/enderchest&7."
     cant-use-commands: "&8» &7Nie posiadasz odpowiednich uprawnień do użycia tej komendy."
     cant-use-unlock: "&8» &7Nie posiadasz odpowiednich uprawnień do używania tej funkcji."
+  search:
+    player:
+      sign:
+        - ""
+        - "^^^^^^^^"
+        - "Wprowadź frazę"
+        - "Do wyszukania"
+      not-found: "&8» &7Żadne itemy nie zostały znalezione."
+      success:
+        title: "&7\n&8----[ &6&lWYNIKI WYSZUKIWANIA:&r &8]----\n&7"
+        # %item_name%, %item_id%
+        # %enderchest_id%, %enderchest_name%
+        # %lot%
+        results: "&8» &e%item_name% &8| &eEnderchest: &f%enderchest_id% &eSlot&8: &f%slot% &7"
+        footer: "&7"
+    admin:
+      usage: "&8» &7Trzymaj przedmiot w łapce lub podaj frazę do wyszukania: &c/aec szukaj [item]"
+      not-found: "&8» &7Żadne itemy z taką nazwą nie zostały znalezione."
+      progress:
+        bossbar:
+          color: "YELLOW"
+          type: "PROGRESS"
+          value: "%progress_percentage%"
+          text: "&7Wyszukiwanie graczy... &f%time_elapsed% &8| &e%progress_searched%&7/%progress_total% &e%progress_percentage%&7%"
+      success:
+        title: "&7\n&8----[ &6&lWYNIKI WYSZUKIWANIA:&r &8]----\n&7"
+        # %item_name%, %item_id%
+        # %enderchest_id%, %enderchest_name%
+        # %lot%
+        per-player:
+          pattern: "&8* &6%player%:\n%results%"
+          results: "&8» &e%item_name% &8| &eEnderchest: &f%enderchest_id% &eSlot&8: &f%slot% &7\n"
+        footer: "&7"
