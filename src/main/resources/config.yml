@@ -19,7 +19,7 @@ protect:
     - BARRIER
     - BEDROCK
     - COMMAND_BLOCK
-    - REPEATED_COMMAND_BLOCK
+    - REPEATING_COMMAND_BLOCK
     - CHAIN_COMMAND_BLOCK
 settings:
   # Should the plugin open enderchest when you right-click an enderchest block?
