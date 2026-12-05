@@ -111,3 +111,11 @@ Aliases: `/ec`, `/hucznyec`, `/hucznyenderchest` & `/aec`, `/ahucznyec`, `/ahucz
 1. **Requirements:** JDK 21+ and Maven 3.9+.
 2. `mvn clean package` — runs the unit tests and produces `target/HucznyEnderChest-<version>.jar`.
 3. `mvn test` alone runs only the unit tests (no server required).
+
+<div align="center">
+
+# Authors
+
+</div>
+
+This is one of few plugins from organization **HucznePluginy** so if you want, check out some other plugins!
