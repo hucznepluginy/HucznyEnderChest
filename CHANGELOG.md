@@ -4,6 +4,15 @@ Dokumentacja zmian w poszczególnych wersjach pluginu wraz z mapą kluczy konfig
 
 ---
 
+## v1.3.1 (2026-12-04)
+
+### Poprawki (bez zmian w strukturze `config.yml` / `lang/*.yml` — pozostaje `version: 1.3`)
+- **Wymuszone nadpisywanie komend (`CommandOverrideListener` + `CommandMap`):**
+  - Dodano nasłuchiwanie `PlayerCommandPreprocessEvent` (`EventPriority.LOWEST`, `ignoreCancelled = false`) oraz `TabCompleteEvent` (`EventPriority.HIGHEST`) dla `/ec`, `/enderchest`, `/hucznyec`, `/hucznyenderchest`, `/aec`, `/aenderchest`, `/ahucznyec`, `/ahucznyenderchest` (wraz z prefiksem `hucznyenderchest:*`).
+  - Dodatkowo po starcie serwera plugin przypisuje aliasy w `CommandMap` do swoich komend, dzięki czemu działają niezawodnie przed innymi pluginami.
+
+---
+
 ## v1.3 (2026-12-02)
 
 ### Nowe funkcje
@@ -122,4 +131,4 @@ Dokumentacja zmian w poszczególnych wersjach pluginu wraz z mapą kluczy konfig
 |---|---|---|---|
 | `v1.0` / `v1.1` | brak klucza `version` (`unknown`) | struktura bazowa (`protect`, `settings.listen-to-block`, `settings.lang`, `pages`) | `commands.*`, `messages.help/usage/database-not-loaded/blacklist/reload/migration/permission` |
 | `v1.2` / `v1.2.1` | `version: 1.2` | `version: 1.2`, `settings.update-checker.check-startup`, `settings.update-checker.notify` | `messages.update` |
-| `v1.3` | `version: 1.3` | `version: 1.3`, `pages.selector.enabled`, `pages.enderchests.actions.search` | `commands.search*`, `messages.search.*` |
+| `v1.3` / `v1.3.1` | `version: 1.3` | `version: 1.3`, `pages.selector.enabled`, `pages.enderchests.actions.search` | `commands.search*`, `messages.search.*` |

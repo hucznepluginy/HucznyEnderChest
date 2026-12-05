@@ -12,3 +12,7 @@ out/
 .DS_Store
 Thumbs.db
 *.log
+
+# Other
+update.md
+build.bat

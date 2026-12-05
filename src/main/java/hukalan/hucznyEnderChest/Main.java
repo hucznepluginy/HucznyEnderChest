@@ -9,6 +9,7 @@ import hukalan.hucznyEnderChest.database.DatabaseManager;
 import hukalan.hucznyEnderChest.gui.EnderChestHolder;
 import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.listener.AdminJoinListener;
+import hukalan.hucznyEnderChest.listener.CommandOverrideListener;
 import hukalan.hucznyEnderChest.listener.EnderChestListener;
 import hukalan.hucznyEnderChest.metrics.MetricsManager;
 import hukalan.hucznyEnderChest.search.SearchService;
@@ -82,8 +83,12 @@ public class Main extends JavaPlugin {
 
         // Listeners
         Bukkit.getPluginManager().registerEvents(new EnderChestListener(this, configManager, menuManager, signSearchManager), this);
+        Bukkit.getPluginManager().registerEvents(new CommandOverrideListener(ecCmd, enderchestPluginCmd, aecCmd, aenderchestPluginCmd), this);
         Bukkit.getPluginManager().registerEvents(signSearchManager, this);
         Bukkit.getPluginManager().registerEvents(new AdminJoinListener(this, updateChecker), this);
+
+        // Claim command aliases in CommandMap after all plugins finish enabling
+        Bukkit.getScheduler().runTask(this, () -> forceClaimCommandMapAliases(enderchestPluginCmd, aenderchestPluginCmd));
 
         getLogger().info("Plugin HucznyEnderChest v" + getDescription().getVersion() + " successfully enabled!");
     }
@@ -127,6 +132,28 @@ public class Main extends JavaPlugin {
             file.getParentFile().mkdirs();
             saveResource(resourcePath, false);
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void forceClaimCommandMapAliases(PluginCommand ecCmd, PluginCommand aecCmd) {
+        try {
+            Object commandMap = Bukkit.getServer().getClass().getMethod("getCommandMap").invoke(Bukkit.getServer());
+            java.util.Map<String, org.bukkit.command.Command> known =
+                    (java.util.Map<String, org.bukkit.command.Command>) commandMap.getClass()
+                            .getMethod("getKnownCommands").invoke(commandMap);
+            if (ecCmd != null) {
+                known.put("ec", ecCmd);
+                known.put("enderchest", ecCmd);
+                known.put("hucznyec", ecCmd);
+                known.put("hucznyenderchest", ecCmd);
+            }
+            if (aecCmd != null) {
+                known.put("aec", aecCmd);
+                known.put("aenderchest", aecCmd);
+                known.put("ahucznyec", aecCmd);
+                known.put("ahucznyenderchest", aecCmd);
+            }
+        } catch (Throwable ignored) {}
     }
 
     public void reloadPluginConfig() {

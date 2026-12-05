@@ -96,6 +96,52 @@ public class LangMigrator {
             changed = true;
         }
 
+        // --- v1.4: messages.protect ---
+        if (!hasKeyInSection(content, "messages:", "protect:")) {
+            String protectBlock = locale.equals("pl") ? PROTECT_MESSAGES_BLOCK_PL : PROTECT_MESSAGES_BLOCK_EN;
+            int messagesIdx = content.indexOf("messages:");
+            if (messagesIdx >= 0) {
+                int dbNotLoadedIdx = content.indexOf("  database-not-loaded:", messagesIdx);
+                if (dbNotLoadedIdx >= 0) {
+                    content = content.substring(0, dbNotLoadedIdx) + protectBlock + "\n" + content.substring(dbNotLoadedIdx);
+                    changed = true;
+                } else {
+                    if (!content.endsWith("\n")) content += "\n";
+                    content += protectBlock + "\n";
+                    changed = true;
+                }
+            }
+        }
+
+        // --- v1.4: messages.migration.known-errors.type-only-from ---
+        if (!content.contains("type-only-from:")) {
+            String typeOnlyFromLine = locale.equals("pl")
+                    ? "      type-only-from: \"&8» &7Ten typ bazy danych może jedynie zostać użyty jako &fźródło &7danych, nie jako &fdocelowy typ&7.\""
+                    : "      type-only-from: \"&8» &7This database type can only be used as &fsource &7of data, not the &fdestination&7.\"";
+            Matcher m = Pattern.compile("(?m)^      unknow:.*$").matcher(content);
+            if (m.find()) {
+                content = content.substring(0, m.end()) + "\n" + typeOnlyFromLine + content.substring(m.end());
+                changed = true;
+            }
+        }
+
+        // --- v1.4: messages.clear ---
+        if (!hasKeyInSection(content, "messages:", "clear:")) {
+            String clearBlock = locale.equals("pl") ? CLEAR_MESSAGES_BLOCK_PL : CLEAR_MESSAGES_BLOCK_EN;
+            int messagesIdx = content.indexOf("messages:");
+            if (messagesIdx >= 0) {
+                int permIdx = content.indexOf("  permission:", messagesIdx);
+                if (permIdx >= 0) {
+                    content = content.substring(0, permIdx) + clearBlock + "\n" + content.substring(permIdx);
+                    changed = true;
+                } else {
+                    if (!content.endsWith("\n")) content += "\n";
+                    content += clearBlock + "\n";
+                    changed = true;
+                }
+            }
+        }
+
         if (changed) {
             try {
                 Files.write(langFile.toPath(), content.getBytes(StandardCharsets.UTF_8),
@@ -111,6 +157,9 @@ public class LangMigrator {
         boolean isPl = "pl".equals(locale);
         if (!hasKeyInSection(content, "commands:", "search:")) {
             sb.append("  search: \"").append(isPl ? "szukaj" : "search").append("\"\n");
+        }
+        if (!hasKeyInSection(content, "commands:", "clear:")) {
+            sb.append("  clear: \"").append(isPl ? "wyczysc" : "clear").append("\"\n");
         }
         if (!hasKeyInSection(content, "commands:", "search-strict:")) {
             sb.append("  search-strict: \"").append(isPl ? "-dokladnie" : "-strict").append("\"\n");
@@ -247,4 +296,36 @@ public class LangMigrator {
             "          pattern: \"\u00268* \u00266%player%:\\n%results%\"\n" +
             "          results: \"\u00268\u00BB \u0026e%item_name% \u00268| \u0026eEnderchest: \u0026f%enderchest_id% \u0026eSlot\u00268: \u0026f%slot% \u00267\\n\"\n" +
             "        footer: \"\u00267\"\n";
+
+    private static final String PROTECT_MESSAGES_BLOCK_EN =
+            "  protect:\n" +
+            "    cooldown: \"&8» &7Wait a bit before opening that enderchest again!\"\n" +
+            "    disable-commands: \"&8» &7You can't use commands while having an enderchest open.\"\n" +
+            "    disable-chat: \"&8» &7You can't use chat while having an enderchest open.\"\n" +
+            "    disable-walking: \"&8» &7You can't walk while having an enderchest open.\"\n" +
+            "    disable-creative: \"&8» &7You can't open enderchest while in creative mode.\"";
+
+    private static final String PROTECT_MESSAGES_BLOCK_PL =
+            "  protect:\n" +
+            "    cooldown: \"&8» &7Poczekaj chwilę, zanim ponownie otworzysz tego enderchesta!\"\n" +
+            "    disable-commands: \"&8» &7Nie możesz używać komend mając otwartego enderchest.\"\n" +
+            "    disable-chat: \"&8» &7Nie możesz pisać na czacie mając otwartego enderchest.\"\n" +
+            "    disable-walking: \"&8» &7Nie możesz chodzić mając otwartego enderchest.\"\n" +
+            "    disable-creative: \"&8» &7Nie możesz otwierać enderchest w trybie kreatywnym.\"";
+
+    private static final String CLEAR_MESSAGES_BLOCK_EN =
+            "  clear:\n" +
+            "    success: \"&8» &7Succesfully cleared &f{player}'s &7all enderchests. &8(on currently active database)\"\n" +
+            "    success-all: \"&8» &7Succesfully cleared &fall players' &7all enderchests. &8(on currently active database)\"\n" +
+            "    failed: \"\"\n" +
+            "    only-console: \"&8» &7For safety, only console can use &c/aec clear *\"\n" +
+            "    usage: \"&8» &7Correct ussage: &c/aec clear [player | *]\"";
+
+    private static final String CLEAR_MESSAGES_BLOCK_PL =
+            "  clear:\n" +
+            "    success: \"&8» &7Pomyślnie wyczyszczono wszystkie enderchesty gracza &f{player}&7. &8(na aktualnej bazie danych)\"\n" +
+            "    success-all: \"&8» &7Pomyślnie wyczyszczono wszystkie enderchesty &fwszystkich graczy&7. &8(na aktualnej bazie danych)\"\n" +
+            "    failed: \"\"\n" +
+            "    only-console: \"&8» &7Dla bezpieczeństwa, tylko konsola może użyć &c/aec wyczysc *\"\n" +
+            "    usage: \"&8» &7Poprawne użycie: &c/aec wyczysc [gracz | *]\"";
 }

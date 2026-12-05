@@ -3,7 +3,8 @@ package hukalan.hucznyEnderChest.database;
 public enum DatabaseType {
     H2,
     SQLITE,
-    MYSQL;
+    MYSQL,
+    VANILLA;
 
     public static DatabaseType fromString(String name) {
         if (name == null) return null;

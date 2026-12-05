@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  */
 public class ConfigMigrator {
 
-    private static final String TARGET_VERSION = "1.3";
+    private static final String TARGET_VERSION = "1.4";
     private final Plugin plugin;
     private final Logger log;
 
@@ -111,6 +111,20 @@ public class ConfigMigrator {
             changed = true;
         }
 
+        // 5. v1.4: protect.* (open-cooldown, disable-commands, disable-chat, disable-walking, disable-creative)
+        String afterProtect = injectProtectV14IfMissing(content);
+        if (!afterProtect.equals(content)) {
+            content = afterProtect;
+            changed = true;
+        }
+
+        // 6. v1.4: settings.command-priority
+        String afterCmdPriority = injectCommandPriorityIfMissing(content);
+        if (!afterCmdPriority.equals(content)) {
+            content = afterCmdPriority;
+            changed = true;
+        }
+
         if (changed) {
             try {
                 Files.write(configFile.toPath(), content.getBytes(StandardCharsets.UTF_8),
@@ -185,6 +199,68 @@ public class ConfigMigrator {
             searchBlock = "\n" + searchBlock;
         }
         return prefix + searchBlock + content.substring(actionsEnd);
+    }
+
+    private String injectProtectV14IfMissing(String content) {
+        Matcher protectMatcher = Pattern.compile("(?m)^protect:\\s*(?:#.*)?$").matcher(content);
+        if (!protectMatcher.find()) return content;
+
+        int sectionStart = protectMatcher.end();
+        Matcher nextTop = Pattern.compile("(?m)^[a-zA-Z0-9_-]+:").matcher(content);
+        int sectionEnd = nextTop.find(sectionStart) ? nextTop.start() : content.length();
+        String protectBody = content.substring(sectionStart, sectionEnd);
+
+        StringBuilder add = new StringBuilder();
+        if (!Pattern.compile("(?m)^  open-cooldown:").matcher(protectBody).find()) {
+            add.append("\n  # Cooldown between opening enderchest (using /enderchest or clicking the block with FastPlace or other tools)")
+               .append("\n  open-cooldown: 1000");
+        }
+        if (!Pattern.compile("(?m)^  disable-commands:").matcher(protectBody).find()) {
+            add.append("\n  # If player has an enderchest open, he can't use any commands")
+               .append("\n  disable-commands: true");
+        }
+        if (!Pattern.compile("(?m)^  disable-chat:").matcher(protectBody).find()) {
+            add.append("\n  # If player has an enderchest open, he can't use chat")
+               .append("\n  # (only works if the event is not canceled)")
+               .append("\n  disable-chat: true");
+        }
+        if (!Pattern.compile("(?m)^  disable-walking:").matcher(protectBody).find()) {
+            add.append("\n  # If player has an enderchest open, and he tries to walk the enderchest closes")
+               .append("\n  disable-walking: true");
+        }
+        if (!Pattern.compile("(?m)^  disable-creative:").matcher(protectBody).find()) {
+            add.append("\n  # If player is in creative, he can't open any enderchests")
+               .append("\n  # also works if player originaly opened the enderchest in survival, then switched to creative in some way")
+               .append("\n  disable-creative: false");
+        }
+
+        if (add.length() == 0) return content;
+
+        Matcher switchMatcher = Pattern.compile("(?m)^  switch-cooldown:.*$").matcher(protectBody);
+        int insertAt = switchMatcher.find() ? sectionStart + switchMatcher.end() : sectionStart;
+        return content.substring(0, insertAt) + add + content.substring(insertAt);
+    }
+
+    private String injectCommandPriorityIfMissing(String content) {
+        Matcher settingsMatcher = Pattern.compile("(?m)^settings:\\s*(?:#.*)?$").matcher(content);
+        if (!settingsMatcher.find()) return content;
+
+        int sectionStart = settingsMatcher.end();
+        Matcher nextTop = Pattern.compile("(?m)^[a-zA-Z0-9_-]+:").matcher(content);
+        int sectionEnd = nextTop.find(sectionStart) ? nextTop.start() : content.length();
+        String settingsBody = content.substring(sectionStart, sectionEnd);
+
+        if (Pattern.compile("(?m)^  command-priority:").matcher(settingsBody).find()) {
+            return content;
+        }
+
+        String block =
+                "\n  # The bukkit priority of command /enderchest (if some other plugins are messing with it)" +
+                "\n  command-priority: \"HIGHEST\"";
+
+        Matcher listenMatcher = Pattern.compile("(?m)^  listen-to-block:.*$").matcher(settingsBody);
+        int insertAt = listenMatcher.find() ? sectionStart + listenMatcher.end() : sectionStart;
+        return content.substring(0, insertAt) + block + content.substring(insertAt);
     }
 
     /** Reads the "version: X.Y" line from raw YAML text. Returns null if absent. */

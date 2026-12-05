@@ -5,6 +5,7 @@ commands:
   migration: "migration"
   reload: "reload"
   search: "search"
+  clear: "clear"
   search-strict: "-strict"
   search-shulker: "-seeinsideshulker"
 # Messages Settings
@@ -16,13 +17,20 @@ messages:
   help:
     - ""
     - "&7 &8» &e/aec &7help &8- &fShows this message"
-    - "&7 &8» &e/aec &7migration [old format] [new format] &8- &fEasily migrate files from one format to another &8(H2, SQLite, MySQL)"
+    - "&7 &8» &e/aec &7migration [old format] [new format] &8- &fEasily migrate files from one format to another &8(H2, SQLite, MySQL, Vanilla)"
     - "&7 &8» &e/aec &7search [item] [-strict] [-seeinsideshulker] &8- &fSearches all players' enderchests for matching items"
     - "&7 &8» &e/aec &7reload &8- &fReloads the config &8(any database-change in the config requires restart!)"
+    - "&7 &8» &e/aec &7clear [player | *] &8- &fClears player's enderchest (or all players *)"
     - ""
   usage:
     unknow-player: "&8» &7This player has not been found in the database!"
     unknow-argument: "&8» &7Unknow argument. Type &c/aec help &7to see some more info."
+  protect:
+    cooldown: "&8» &7Wait a bit before opening that enderchest again!"
+    disable-commands: "&8» &7You can't use commands while having an enderchest open."
+    disable-chat: "&8» &7You can't use chat while having an enderchest open."
+    disable-walking: "&8» &7You can't walk while having an enderchest open."
+    disable-creative: "&8» &7You can't open enderchest while in creative mode."
   database-not-loaded: "&8» &7Database is configured wrong, we cant access your enderchest, sorry."
   blacklist: "&8» &7You can't put this item in the enderchest."
   reload: "&8» &7Succesfully reloaded the plugin &f&lHucznyEnderchest&r&7."
@@ -39,6 +47,13 @@ messages:
     known-errors:
       same_databases: "&8» &7The database formats you typed as &cold &7and &cnew &7are &cthe same&7!"
       unknow: "&8» &7The database format you typed &f{arg} &7has not been found!"
+      type-only-from: "&8» &7This database type can only be used as &fsource &7of data, not the &fdestination&7."
+  clear:
+    success: "&8» &7Succesfully cleared &f{player}'s &7all enderchests. &8(on currently active database)"
+    success-all: "&8» &7Succesfully cleared &fall players' &7all enderchests. &8(on currently active database)"
+    failed: ""
+    only-console: "&8» &7For safety, only console can use &c/aec clear *"
+    usage: "&8» &7Correct ussage: &c/aec clear [player | *]"
   permission:
     cant-see-others: "&8» &7You can't open enderchests that aren't yours."
     cant-modify-others: "&8» &7You can't modify enderchests that aren't yours."

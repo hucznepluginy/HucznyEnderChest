@@ -5,6 +5,7 @@ import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.event.EventPriority;
 import org.bukkit.plugin.Plugin;
 
 import java.io.File;
@@ -18,9 +19,15 @@ public class ConfigManager {
     private final Plugin plugin;
 
     private long switchCooldownMs;
+    private long openCooldownMs;
+    private boolean disableCommands;
+    private boolean disableChat;
+    private boolean disableWalking;
+    private boolean disableCreative;
     private final Set<Material> blacklist = new HashSet<>();
 
     private boolean listenToBlock;
+    private EventPriority commandPriority = EventPriority.HIGHEST;
     private String langFileName;
 
     // sounds (from sounds.yml)
@@ -82,6 +89,20 @@ public class ConfigManager {
     private String msgSearchAdminPerPlayerResults;
     private String msgSearchAdminSuccessFooter;
 
+    // v1.4 fields
+    private String cmdClear;
+    private String msgProtectCooldown;
+    private String msgProtectDisableCommands;
+    private String msgProtectDisableChat;
+    private String msgProtectDisableWalking;
+    private String msgProtectDisableCreative;
+    private String msgMigrationTypeOnlyFrom;
+    private String msgClearSuccess;
+    private String msgClearSuccessAll;
+    private String msgClearFailed;
+    private String msgClearOnlyConsole;
+    private String msgClearUsage;
+
     private ActionItemConfig selectorBackFirst;
     private ActionItemConfig selectorBackDefault;
     private ActionItemConfig selectorNextLast;
@@ -111,6 +132,11 @@ public class ConfigManager {
         FileConfiguration config = plugin.getConfig();
 
         this.switchCooldownMs = config.getLong("protect.switch-cooldown", 250L);
+        this.openCooldownMs = config.getLong("protect.open-cooldown", 1000L);
+        this.disableCommands = config.getBoolean("protect.disable-commands", true);
+        this.disableChat = config.getBoolean("protect.disable-chat", true);
+        this.disableWalking = config.getBoolean("protect.disable-walking", true);
+        this.disableCreative = config.getBoolean("protect.disable-creative", false);
         this.blacklist.clear();
         List<String> blList = config.getStringList("protect.blacklist");
         for (String blName : blList) {
@@ -121,6 +147,7 @@ public class ConfigManager {
         }
 
         this.listenToBlock = config.getBoolean("settings.listen-to-block", true);
+        this.commandPriority = parseEventPriority(config.getString("settings.command-priority", "HIGHEST"));
         this.langFileName = config.getString("settings.lang", "en.yml");
 
         // v1.2: update checker settings
@@ -194,6 +221,7 @@ public class ConfigManager {
         this.cmdMigration = lang.getString("commands.migration", "migration");
         this.cmdReload = lang.getString("commands.reload", "reload");
         this.cmdSearch = lang.getString("commands.search", "search");
+        this.cmdClear = lang.getString("commands.clear", "clear");
         this.cmdSearchStrict = lang.getString("commands.search-strict", "-strict");
         String shulkerFlag = lang.getString("commands.search-shulker");
         if (shulkerFlag == null) {
@@ -218,6 +246,20 @@ public class ConfigManager {
         this.msgMigrationSameDatabases = sameDb;
 
         this.msgMigrationUnknown = lang.getString("messages.migration.known-errors.unknow", "§8» §7The database format you typed §f{arg} §7has not been found!");
+        this.msgMigrationTypeOnlyFrom = lang.getString("messages.migration.known-errors.type-only-from", "§8» §7This database type can only be used as §fsource §7of data, not the §fdestination§7.");
+
+        // v1.4: protect & clear messages
+        this.msgProtectCooldown = lang.getString("messages.protect.cooldown", "§8» §7Wait a bit before opening that enderchest again!");
+        this.msgProtectDisableCommands = lang.getString("messages.protect.disable-commands", "§8» §7You can't use commands while having an enderchest open.");
+        this.msgProtectDisableChat = lang.getString("messages.protect.disable-chat", "§8» §7You can't use chat while having an enderchest open.");
+        this.msgProtectDisableWalking = lang.getString("messages.protect.disable-walking", "§8» §7You can't walk while having an enderchest open.");
+        this.msgProtectDisableCreative = lang.getString("messages.protect.disable-creative", "§8» §7You can't open enderchest while in creative mode.");
+
+        this.msgClearSuccess = lang.getString("messages.clear.success", "§8» §7Succesfully cleared §f{player}'s §7all enderchests. §8(on currently active database)");
+        this.msgClearSuccessAll = lang.getString("messages.clear.success-all", "§8» §7Succesfully cleared §fall players' §7all enderchests. §8(on currently active database)");
+        this.msgClearFailed = lang.getString("messages.clear.failed", "");
+        this.msgClearOnlyConsole = lang.getString("messages.clear.only-console", "§8» §7For safety, only console can use §c/aec clear *");
+        this.msgClearUsage = lang.getString("messages.clear.usage", "§8» §7Correct usage: §c/aec clear [player | *]");
 
         this.msgCantSeeOthers = lang.getString("messages.permission.cant-see-others", "§8» §7You can't open enderchests that aren't yours.");
         this.msgCantModifyOthers = lang.getString("messages.permission.cant-modify-others", "§8» §7You can't modify enderchests that aren't yours.");
@@ -383,6 +425,87 @@ public class ConfigManager {
 
     public long getSwitchCooldownMs() {
         return switchCooldownMs;
+    }
+
+    public long getOpenCooldownMs() {
+        return openCooldownMs;
+    }
+
+    public boolean isDisableCommands() {
+        return disableCommands;
+    }
+
+    public boolean isDisableChat() {
+        return disableChat;
+    }
+
+    public boolean isDisableWalking() {
+        return disableWalking;
+    }
+
+    public boolean isDisableCreative() {
+        return disableCreative;
+    }
+
+    public EventPriority getCommandPriority() {
+        return commandPriority;
+    }
+
+    private static EventPriority parseEventPriority(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return EventPriority.HIGHEST;
+        try {
+            return EventPriority.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return EventPriority.HIGHEST;
+        }
+    }
+
+    public String getCmdClear() {
+        return cmdClear;
+    }
+
+    public String getMsgProtectCooldown() {
+        return msgProtectCooldown;
+    }
+
+    public String getMsgProtectDisableCommands() {
+        return msgProtectDisableCommands;
+    }
+
+    public String getMsgProtectDisableChat() {
+        return msgProtectDisableChat;
+    }
+
+    public String getMsgProtectDisableWalking() {
+        return msgProtectDisableWalking;
+    }
+
+    public String getMsgProtectDisableCreative() {
+        return msgProtectDisableCreative;
+    }
+
+    public String getMsgMigrationTypeOnlyFrom() {
+        return msgMigrationTypeOnlyFrom;
+    }
+
+    public String getMsgClearSuccess() {
+        return msgClearSuccess;
+    }
+
+    public String getMsgClearSuccessAll() {
+        return msgClearSuccessAll;
+    }
+
+    public String getMsgClearFailed() {
+        return msgClearFailed;
+    }
+
+    public String getMsgClearOnlyConsole() {
+        return msgClearOnlyConsole;
+    }
+
+    public String getMsgClearUsage() {
+        return msgClearUsage;
     }
 
     public Set<Material> getBlacklist() {

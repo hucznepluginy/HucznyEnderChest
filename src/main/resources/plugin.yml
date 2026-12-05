@@ -1,5 +1,5 @@
 name: HucznyEnderChest
-version: 1.3
+version: 1.4
 main: hukalan.hucznyEnderChest.Main
 api-version: 1.13
 description: Cool minecraft Plugin to manage enderchests on your server!
@@ -13,7 +13,7 @@ commands:
   aenderchest:
     description: Admin command to manage the plugin
     aliases: [aec, ahucznyec, ahucznyenderchest]
-    usage: /aenderchest [help|reload|migration|search]
+    usage: /aenderchest [help|reload|migration|search|clear]
 
 permissions:
   hucznyenderchest.command:

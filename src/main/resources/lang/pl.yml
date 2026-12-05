@@ -5,6 +5,7 @@ commands:
   migration: "migracja"
   reload: "przeladuj"
   search: "szukaj"
+  clear: "wyczysc"
   search-strict: "-dokladne"
   search-shulker: "-czytajshulkery"
 # Messages Settings
@@ -15,10 +16,17 @@ messages:
     - "&7 &8» &e/aec &7migracja [stary format] [nowy format] &8- &fProsta migracja danych z różnymi bazami danych &8(H2, SQLite, MySQL)"
     - "&7 &8» &e/aec &7szukaj [item] [-dokladne] [-czytajshulkery] &8- &fPrzeszukuje enderchesty wszystkich graczy"
     - "&7 &8» &e/aec &7przeladuj &8- &fPrzeładowuje konfiguracje &8(każde zmiany dot. baz danych wymagają restartu!)"
+    - "&7 &8» &e/aec &7wyczysc [gracz | *] &8- &fCzysci enderchest wybranego gracza (lub wszystkich *)"
     - ""
   usage:
     unknow-player: "&8» &7Ten gracz nie został znaleziony w bazie danych!"
     unknow-argument: "&8» &7Nieznany argument. Wpisz &c/aec pomoc &7aby wyświetlić dostępne komendy."
+  protect:
+    cooldown: "&8» &7Poczekaj chwilę, zanim ponownie otworzysz tego enderchesta!"
+    disable-commands: "&8» &7Nie możesz używać komend mając otwartego enderchest."
+    disable-chat: "&8» &7Nie możesz pisać na czacie mając otwartego enderchest."
+    disable-walking: "&8» &7Nie możesz chodzić mając otwartego enderchest."
+    disable-creative: "&8» &7Nie możesz otwierać enderchest w trybie kreatywnym."
   database-not-loaded: "&8» &7Konfiguracja baza danych jest błędna, lub nie można połączyć się z wybranym serwerem."
   blacklist: "&8» &7Nie możesz schować tego przedmiotu do enderchest."
   reload: "&8» &7Pomyślnie przeładowano konfigurację pluginu &f&lHucznyEnderchest&r&7."
@@ -35,6 +43,13 @@ messages:
     known-errors:
       same_databases: "&8» &7Podano dwa te same typy baz danych!"
       unknow: "&8» &7Podany rodzaj bazy danych &f{arg} &7nie został znaleziony!"
+      type-only-from: "&8» &7Ten typ bazy danych może jedynie zostać użyty jako &fźródło &7danych, nie jako &fdocelowy typ&7."
+  clear:
+    success: "&8» &7Pomyślnie wyczyszczono wszystkie enderchesty gracza &f{player}&7. &8(na aktualnej bazie danych)"
+    success-all: "&8» &7Pomyślnie wyczyszczono wszystkie enderchesty &fwszystkich graczy&7. &8(na aktualnej bazie danych)"
+    failed: ""
+    only-console: "&8» &7Dla bezpieczeństwa, tylko konsola może użyć &c/aec wyczysc *"
+    usage: "&8» &7Poprawne użycie: &c/aec wyczysc [gracz | *]"
   permission:
     cant-see-others: "&8» &7Nie możesz modyfikować cudzych enderchestów."
     cant-modify-others: "&8» &7Nie możesz modyfikować cudzych enderchestów."

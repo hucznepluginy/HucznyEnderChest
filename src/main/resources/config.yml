@@ -1,7 +1,19 @@
-version: 1.3 # Don't touch, it's so that the config can now auto-update
+version: 1.4 # Don't touch, it's so that the config can now auto-update
 protect:
   # Cooldown between switching from different pages (maybe it will be usefull, maybe it blocks some exploits idk but its cool)
   switch-cooldown: 250
+  # Cooldown between opening enderchest (using /enderchest or clicking the block with FastPlace or other tools)
+  open-cooldown: 1000
+  # If player has an enderchest open, he can't use any commands
+  disable-commands: true
+  # If player has an enderchest open, he can't use chat
+  # (only works if the event is not canceled)
+  disable-chat: true
+  # If player has an enderchest open, and he tries to walk the enderchest closes
+  disable-walking: true
+  # If player is in creative, he can't open any enderchests
+  # also works if player originaly opened the enderchest in survival, then switched to creative in some way
+  disable-creative: false
   # Blacklisted items from putting into your enderchest
   blacklist:
     - BARRIER
@@ -12,6 +24,8 @@ protect:
 settings:
   # Should the plugin open enderchest when you right-click an enderchest block?
   listen-to-block: true
+  # The bukkit priority of command /enderchest (if some other plugins are messing with it)
+  command-priority: "HIGHEST"
   # Which language file should the plugin use for the messages?
   lang: "en.yml"
   # Update Checker section
