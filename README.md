@@ -4,7 +4,7 @@
 
 ### An enderchest plugin that you can set however you want!
 
-<img src="https://img.shields.io/badge/VERSION-1.4.0-blue?style=for-the-badge" alt="Version" /> <img src="https://img.shields.io/badge/MINECRAFT-1.21%20--%2026.3-yellow?style=for-the-badge" alt="Minecraft" /> <img src="https://img.shields.io/badge/CUSTOMIZATION-FULL-brightgreen?style=for-the-badge" alt="Full Customization" /> <a href="https://discord.gg/JpbpRBqSjV"><img src="https://img.shields.io/badge/DISCORD-JOIN%20SERVER-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
+<img src="https://img.shields.io/badge/VERSION-1.3.0-blue?style=for-the-badge" alt="Version" /> <img src="https://img.shields.io/badge/MINECRAFT-1.21%20--%2026.3-yellow?style=for-the-badge" alt="Minecraft" /> <img src="https://img.shields.io/badge/CUSTOMIZATION-FULL-brightgreen?style=for-the-badge" alt="Full Customization" /> <a href="https://discord.gg/JpbpRBqSjV"><img src="https://img.shields.io/badge/DISCORD-JOIN%20SERVER-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
 
 ---
 
