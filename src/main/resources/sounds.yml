@@ -1,4 +1,9 @@
+# Global playback modifiers (1.0 = default). Values <= 0 fall back to 1.0
+volume: 1.0
+pitch: 1.0
 # to disable type ""
+# Both Bukkit sound names (BLOCK_ENDER_CHEST_OPEN) and namespaced keys
+# (minecraft:block.ender_chest.open) are supported
 # when you click on an enderchest which you dont have access to
 click-locked: "ENTITY_VILLAGER_NO"
 # when you open an enderchest menu

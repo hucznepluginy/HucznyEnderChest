@@ -5,10 +5,13 @@ import hukalan.hucznyEnderChest.config.EnderChestConfig;
 import hukalan.hucznyEnderChest.config.SelectorPageConfig;
 import hukalan.hucznyEnderChest.database.DatabaseManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
+import hukalan.hucznyEnderChest.util.CooldownMap;
+import hukalan.hucznyEnderChest.util.SoundUtil;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
-import org.bukkit.Sound;
+import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -38,6 +41,16 @@ public class MenuManager {
 
     private final Set<UUID> pageSwitchingPlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> transitioningPlayers = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> openMenuPlayers = ConcurrentHashMap.newKeySet();
+    private final CooldownMap<UUID> openCooldowns = new CooldownMap<>();
+
+    /** Offline permission snapshots are reused for a minute instead of hitting LuckPerms on every open. */
+    private static final long PERMISSION_CACHE_TTL_MS = 60_000L;
+    private static final int PERMISSION_CACHE_MAX_ENTRIES = 512;
+    private final Map<UUID, CachedPermissions> permissionCache = new ConcurrentHashMap<>();
+
+    /** Decorations never change, so one prototype per material is enough (cloned on use). */
+    private static final Map<Material, ItemStack> DECORATION_CACHE = new ConcurrentHashMap<>();
 
     public MenuManager(Plugin plugin, ConfigManager configManager, DatabaseManager databaseManager) {
         this.plugin = plugin;
@@ -64,6 +77,189 @@ public class MenuManager {
     public void clearPlayerState(UUID playerUuid) {
         transitioningPlayers.remove(playerUuid);
         pageSwitchingPlayers.remove(playerUuid);
+        openMenuPlayers.remove(playerUuid);
+        openCooldowns.clear(playerUuid);
+    }
+
+    public void setMenuOpen(UUID playerUuid) {
+        openMenuPlayers.add(playerUuid);
+    }
+
+    public void setMenuClosed(UUID playerUuid) {
+        openMenuPlayers.remove(playerUuid);
+    }
+
+    public boolean hasOpenMenu(UUID playerUuid) {
+        return openMenuPlayers.contains(playerUuid);
+    }
+
+    /**
+     * Checks whether the player can open an enderchest menu right now under protect.open-cooldown.
+     * Should only be called for direct entry points (/ec command or clicking an ENDER_CHEST block),
+     * never for internal GUI page switches or mainmenu navigation.
+     */
+    public boolean checkAndSetOpenCooldown(Player player) {
+        long cooldownMs = configManager.getOpenCooldownMs();
+        if (cooldownMs <= 0L) {
+            return true;
+        }
+        if (openCooldowns.tryAcquire(player.getUniqueId(), cooldownMs)) {
+            return true;
+        }
+        ChatUtil.sendMessage(player, configManager.getMsgProtectCooldown());
+        return false;
+    }
+
+    /**
+     * Removes all active inventories belonging to ownerUuid WITHOUT saving them and closes
+     * open GUIs (both chest inventories and selectors viewing this owner). Must run on main thread.
+     */
+    public void clearLiveInventoriesForPlayer(UUID ownerUuid) {
+        String prefix = ownerUuid.toString() + ":";
+        List<Inventory> toClose = new ArrayList<>();
+        Iterator<Map.Entry<String, Inventory>> it = activeInventories.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, Inventory> entry = it.next();
+            if (entry.getKey().startsWith(prefix)) {
+                toClose.add(entry.getValue());
+                it.remove();
+            }
+        }
+        for (Inventory inv : toClose) {
+            for (HumanEntity viewer : new ArrayList<>(inv.getViewers())) {
+                viewer.closeInventory();
+            }
+        }
+        for (UUID viewerId : new ArrayList<>(openMenuPlayers)) {
+            Player p = Bukkit.getPlayer(viewerId);
+            if (p == null) {
+                continue;
+            }
+            InventoryHolder topHolder = p.getOpenInventory().getTopInventory().getHolder();
+            if (topHolder instanceof SelectorHolder sh && sh.getTargetUuid().equals(ownerUuid)) {
+                p.closeInventory();
+            } else if (topHolder instanceof EnderChestHolder eh && eh.getOwnerUuid().equals(ownerUuid)) {
+                p.closeInventory();
+            }
+        }
+    }
+
+    /**
+     * Removes all active inventories WITHOUT saving them and closes all open plugin GUIs.
+     * Must run on main thread.
+     */
+    public void clearAllLiveInventories() {
+        List<Inventory> toClose = new ArrayList<>(activeInventories.values());
+        activeInventories.clear();
+        for (Inventory inv : toClose) {
+            for (HumanEntity viewer : new ArrayList<>(inv.getViewers())) {
+                viewer.closeInventory();
+            }
+        }
+        for (UUID viewerId : new ArrayList<>(openMenuPlayers)) {
+            Player p = Bukkit.getPlayer(viewerId);
+            if (p == null) {
+                continue;
+            }
+            InventoryHolder topHolder = p.getOpenInventory().getTopInventory().getHolder();
+            if (topHolder instanceof SelectorHolder || topHolder instanceof EnderChestHolder) {
+                p.closeInventory();
+            }
+        }
+    }
+
+    /**
+     * Saves every open enderchest and closes all plugin GUIs.
+     *
+     * <p>Called before a configuration reload: chest sizes, item slots and action slots may
+     * change, which would otherwise leave players looking at stale menus (and could silently
+     * drop items that sit in slots which are no longer storage slots).</p>
+     *
+     * <p>Must run on the main thread.</p>
+     */
+    public void flushAndCloseAll() {
+        List<Inventory> toClose = new ArrayList<>(activeInventories.values());
+        activeInventories.clear();
+
+        for (Inventory inv : toClose) {
+            if (!(inv.getHolder() instanceof EnderChestHolder holder)) {
+                continue;
+            }
+            ItemStack[] snapshot = EnderChestHolder.snapshotContents(holder, inv);
+            for (HumanEntity viewer : new ArrayList<>(inv.getViewers())) {
+                try {
+                    viewer.closeInventory();
+                } catch (Exception ignored) {
+                    // A player disconnecting mid-close must not abort the reload
+                }
+            }
+            scheduleChestSave(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(),
+                    inv.getSize() / 9, snapshot);
+        }
+
+        for (UUID viewerId : new ArrayList<>(openMenuPlayers)) {
+            Player player = Bukkit.getPlayer(viewerId);
+            if (player == null) {
+                continue;
+            }
+            InventoryHolder topHolder = player.getOpenInventory().getTopInventory().getHolder();
+            if (topHolder instanceof EnderChestHolder || topHolder instanceof SelectorHolder) {
+                try {
+                    player.closeInventory();
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
+        }
+        openMenuPlayers.clear();
+        pageSwitchingPlayers.clear();
+        transitioningPlayers.clear();
+        openCooldowns.clearAll();
+        permissionCache.clear();
+    }
+
+    /**
+     * Saves every open enderchest synchronously and closes the viewers.
+     *
+     * <p>Used on plugin shutdown where the scheduler is no longer available.</p>
+     *
+     * @return number of enderchests written to the database
+     */
+    public int saveAllSync() {
+        List<Inventory> toClose = new ArrayList<>(activeInventories.values());
+        activeInventories.clear();
+
+        int saved = 0;
+        for (Inventory inv : toClose) {
+            if (!(inv.getHolder() instanceof EnderChestHolder holder)) {
+                continue;
+            }
+            ItemStack[] snapshot = EnderChestHolder.snapshotContents(holder, inv);
+            if (databaseManager.isFunctional()) {
+                try {
+                    databaseManager.saveChest(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(),
+                            inv.getSize() / 9, snapshot);
+                    saved++;
+                } catch (Exception e) {
+                    plugin.getLogger().severe("Error saving enderchest on shutdown for "
+                            + holder.getOwnerName() + " (chest " + holder.getChestId() + "): " + e.getMessage());
+                }
+            }
+            for (HumanEntity viewer : new ArrayList<>(inv.getViewers())) {
+                try {
+                    viewer.closeInventory();
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
+        }
+
+        openMenuPlayers.clear();
+        pageSwitchingPlayers.clear();
+        transitioningPlayers.clear();
+        openCooldowns.clearAll();
+        permissionCache.clear();
+        return saved;
     }
 
     // --- Open Selector ---
@@ -78,6 +274,11 @@ public class MenuManager {
 
     public void openSelector(Player viewer, UUID targetUuid, String targetName, int pageIndex, boolean unlockMode,
                              Map<String, Boolean> preloadedPermissions, boolean fromGuiSwitch) {
+        if (configManager.isDisableCreative() && viewer.getGameMode() == GameMode.CREATIVE) {
+            clearTransitioning(viewer.getUniqueId());
+            ChatUtil.sendMessage(viewer, configManager.getMsgProtectDisableCreative());
+            return;
+        }
         if (!databaseManager.isFunctional()) {
             clearTransitioning(viewer.getUniqueId());
             ChatUtil.sendMessage(viewer, configManager.getMsgDatabaseNotLoaded());
@@ -200,6 +401,7 @@ public class MenuManager {
                     }
 
                     viewer.openInventory(inv);
+                    setMenuOpen(viewer.getUniqueId());
                 } finally {
                     clearTransitioning(viewer.getUniqueId());
                 }
@@ -293,6 +495,11 @@ public class MenuManager {
     public void openChest(Player viewer, UUID targetUuid, String targetName, int chestId,
                           boolean isPageSwitch, boolean unlockMode,
                           Map<String, Boolean> preloadedPermissions, boolean fromGuiSwitch) {
+        if (configManager.isDisableCreative() && viewer.getGameMode() == GameMode.CREATIVE) {
+            clearTransitioning(viewer.getUniqueId());
+            ChatUtil.sendMessage(viewer, configManager.getMsgProtectDisableCreative());
+            return;
+        }
         if (!databaseManager.isFunctional()) {
             clearTransitioning(viewer.getUniqueId());
             ChatUtil.sendMessage(viewer, configManager.getMsgDatabaseNotLoaded());
@@ -420,6 +627,7 @@ public class MenuManager {
         }
         try {
             viewer.openInventory(inv);
+            setMenuOpen(viewer.getUniqueId());
         } finally {
             pageSwitchingPlayers.remove(viewer.getUniqueId());
         }
@@ -452,7 +660,8 @@ public class MenuManager {
             try {
                 databaseManager.saveChest(ownerUuid, ownerName, chestId, rows, clonedContents);
             } catch (Exception ex) {
-                plugin.getLogger().severe("Error saving enderchest for " + ownerName + ": " + ex.getMessage());
+                plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                        "Error saving enderchest for " + ownerName + " (chest " + chestId + ")", ex);
             } finally {
                 nextSave.complete(null);
                 synchronized (pendingSaves) {
@@ -539,14 +748,19 @@ public class MenuManager {
 
     public static ItemStack createDecorationItem(Material material) {
         if (material == null || material == Material.AIR) return new ItemStack(Material.AIR);
-        ItemStack item = new ItemStack(material);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.setDisplayName(" ");
-            meta.addItemFlags(ItemFlag.values());
-            item.setItemMeta(meta);
+        ItemStack cached = DECORATION_CACHE.get(material);
+        if (cached == null) {
+            ItemStack item = new ItemStack(material);
+            ItemMeta meta = item.getItemMeta();
+            if (meta != null) {
+                meta.setDisplayName(" ");
+                meta.addItemFlags(ItemFlag.values());
+                item.setItemMeta(meta);
+            }
+            DECORATION_CACHE.put(material, item);
+            cached = item;
         }
-        return item;
+        return cached.clone();
     }
 
     // --- Permissions (non-blocking) ---
@@ -565,6 +779,31 @@ public class MenuManager {
      * MUST be called from an async thread when the target player is offline (calls LuckPerms loadUser once).
      */
     public Map<String, Boolean> resolveAllTargetPermissions(UUID targetUuid) {
+        CachedPermissions cached = permissionCache.get(targetUuid);
+        if (cached != null && cached.isFresh()) {
+            return cached.permissions();
+        }
+        Map<String, Boolean> snapshot = Map.copyOf(resolvePermissionsUncached(targetUuid));
+        if (permissionCache.size() >= PERMISSION_CACHE_MAX_ENTRIES) {
+            permissionCache.entrySet().removeIf(entry -> !entry.getValue().isFresh());
+        }
+        permissionCache.put(targetUuid, new CachedPermissions(snapshot, System.currentTimeMillis()));
+        return snapshot;
+    }
+
+    /**
+     * Drops cached permission snapshots. Called on reload and whenever a player's permissions
+     * may have changed (quit / permission plugin update).
+     */
+    public void invalidatePermissions(UUID targetUuid) {
+        if (targetUuid == null) {
+            permissionCache.clear();
+        } else {
+            permissionCache.remove(targetUuid);
+        }
+    }
+
+    private Map<String, Boolean> resolvePermissionsUncached(UUID targetUuid) {
         Set<String> nodes = new LinkedHashSet<>();
         nodes.add(PERM_SEE_EXEMPT);
         nodes.add(PERM_MODIFY_EXEMPT);
@@ -626,16 +865,29 @@ public class MenuManager {
     }
 
     public void playCSound(Player player, String soundName) {
-        if (soundName == null) return;
-        String trimmed = soundName.trim();
-        if (trimmed.isEmpty()) return;
-        try {
-            Sound sound = Sound.valueOf(trimmed.toUpperCase());
-            player.playSound(player.getLocation(), sound, 1f, 1f);
-        } catch (IllegalArgumentException ignored) {}
+        SoundUtil.play(player, soundName, configManager.getSoundVolume(), configManager.getSoundPitch());
     }
 
     public Map<String, Inventory> getActiveInventories() {
-        return activeInventories;
+        return Collections.unmodifiableMap(activeInventories);
+    }
+
+    /**
+     * @return the inventory that is currently open for {@code ownerUuid}/{@code chestId}, or {@code null}
+     */
+    public Inventory getActiveInventory(UUID ownerUuid, int chestId) {
+        if (ownerUuid == null) {
+            return null;
+        }
+        return activeInventories.get(chestKey(ownerUuid, chestId));
+    }
+
+    /**
+     * Represents a cached permission snapshot for an offline player.
+     */
+    private record CachedPermissions(Map<String, Boolean> permissions, long timestamp) {
+        boolean isFresh() {
+            return System.currentTimeMillis() - timestamp < PERMISSION_CACHE_TTL_MS;
+        }
     }
 }

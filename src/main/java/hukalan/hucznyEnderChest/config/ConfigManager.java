@@ -24,9 +24,16 @@ public class ConfigManager {
     private boolean disableChat;
     private boolean disableWalking;
     private boolean disableCreative;
-    private final Set<Material> blacklist = new HashSet<>();
+
+    /**
+     * Replaced atomically on every {@link #load()} so async tasks (searches, permission
+     * resolution) never observe a half-rebuilt collection during {@code /aec reload}.
+     */
+    private volatile Set<Material> blacklist = Set.of();
+    private volatile List<String> loadWarnings = List.of();
 
     private boolean listenToBlock;
+    private boolean metricsEnabled = true;
     private EventPriority commandPriority = EventPriority.HIGHEST;
     private String langFileName;
 
@@ -36,6 +43,8 @@ public class ConfigManager {
     private String soundClose;
     private String soundNext;
     private String soundPrevious;
+    private float soundVolume = 1.0f;
+    private float soundPitch = 1.0f;
 
     // messages (from lang file)
     private String cmdBypass;
@@ -49,6 +58,7 @@ public class ConfigManager {
     private String msgDatabaseNotLoaded;
     private String msgBlacklist;
     private String msgReload;
+    private String msgReloadWarnings;
     private String msgMigrationSuccess;
     private String msgMigrationFailed;
     private String msgMigrationUsage;
@@ -103,25 +113,27 @@ public class ConfigManager {
     private String msgClearOnlyConsole;
     private String msgClearUsage;
 
-    private ActionItemConfig selectorBackFirst;
-    private ActionItemConfig selectorBackDefault;
-    private ActionItemConfig selectorNextLast;
-    private ActionItemConfig selectorNextDefault;
+    private volatile ActionItemConfig selectorBackFirst;
+    private volatile ActionItemConfig selectorBackDefault;
+    private volatile ActionItemConfig selectorNextLast;
+    private volatile ActionItemConfig selectorNextDefault;
 
-    private final List<SelectorPageConfig> selectorPages = new ArrayList<>();
+    private volatile List<SelectorPageConfig> selectorPages = List.of();
 
-    private ActionItemConfig chestBackFirst;
-    private ActionItemConfig chestBackDefault;
-    private ActionItemConfig chestNextLast;
-    private ActionItemConfig chestNextDefault;
-    private ActionItemConfig chestMainMenu;
-    private ActionItemConfig chestSearch;
+    private volatile ActionItemConfig chestBackFirst;
+    private volatile ActionItemConfig chestBackDefault;
+    private volatile ActionItemConfig chestNextLast;
+    private volatile ActionItemConfig chestNextDefault;
+    private volatile ActionItemConfig chestMainMenu;
+    private volatile ActionItemConfig chestSearch;
 
     private String storageFull;
     private String storageMid;
     private String storageEmpty;
 
-    private final Map<Integer, EnderChestConfig> chestConfigs = new LinkedHashMap<>();
+    private volatile Map<Integer, EnderChestConfig> chestConfigs = Map.of();
+    private volatile int maxChestId = 1;
+    private volatile int firstChestId = 1;
 
     public ConfigManager(Plugin plugin) {
         this.plugin = plugin;
@@ -131,22 +143,31 @@ public class ConfigManager {
         plugin.reloadConfig();
         FileConfiguration config = plugin.getConfig();
 
-        this.switchCooldownMs = config.getLong("protect.switch-cooldown", 250L);
-        this.openCooldownMs = config.getLong("protect.open-cooldown", 1000L);
+        List<String> warnings = new ArrayList<>();
+
+        this.switchCooldownMs = Math.max(0L, config.getLong("protect.switch-cooldown", 250L));
+        this.openCooldownMs = Math.max(0L, config.getLong("protect.open-cooldown", 1000L));
         this.disableCommands = config.getBoolean("protect.disable-commands", true);
         this.disableChat = config.getBoolean("protect.disable-chat", true);
         this.disableWalking = config.getBoolean("protect.disable-walking", true);
         this.disableCreative = config.getBoolean("protect.disable-creative", false);
-        this.blacklist.clear();
-        List<String> blList = config.getStringList("protect.blacklist");
-        for (String blName : blList) {
-            Material mat = Material.matchMaterial(blName.trim().toUpperCase());
+
+        Set<Material> blacklistLocal = new HashSet<>();
+        for (String blName : config.getStringList("protect.blacklist")) {
+            if (blName == null || blName.trim().isEmpty()) {
+                continue;
+            }
+            Material mat = Material.matchMaterial(blName.trim().toUpperCase(Locale.ROOT));
             if (mat != null) {
-                blacklist.add(mat);
+                blacklistLocal.add(mat);
+            } else {
+                warnings.add("protect.blacklist: unknown material '" + blName + "' (ignored)");
             }
         }
+        this.blacklist = Collections.unmodifiableSet(blacklistLocal);
 
         this.listenToBlock = config.getBoolean("settings.listen-to-block", true);
+        this.metricsEnabled = config.getBoolean("settings.metrics", true);
         this.commandPriority = parseEventPriority(config.getString("settings.command-priority", "HIGHEST"));
         this.langFileName = config.getString("settings.lang", "en.yml");
 
@@ -161,7 +182,21 @@ public class ConfigManager {
         loadLang();
 
         // Load GUI config
-        loadPages(config);
+        warnings.addAll(loadPages(config));
+
+        this.loadWarnings = List.copyOf(warnings);
+        logWarnings();
+    }
+
+    private void logWarnings() {
+        if (loadWarnings.isEmpty()) {
+            plugin.getLogger().info("Configuration loaded without problems.");
+            return;
+        }
+        plugin.getLogger().warning("Configuration loaded with " + loadWarnings.size() + " warning(s):");
+        for (String warning : loadWarnings) {
+            plugin.getLogger().warning("  - " + warning);
+        }
     }
 
     private void loadSounds() {
@@ -183,6 +218,16 @@ public class ConfigManager {
         this.soundClose = soundsCfg.getString("close", "BLOCK_ENDER_CHEST_CLOSE");
         this.soundNext = soundsCfg.getString("next", "BLOCK_NOTE_BLOCK_BELL");
         this.soundPrevious = soundsCfg.getString("previous", "BLOCK_NOTE_BLOCK_BELL");
+
+        // Optional global playback modifiers (missing keys fall back to 1.0 / 1.0)
+        this.soundVolume = (float) soundsCfg.getDouble("volume", 1.0d);
+        this.soundPitch = (float) soundsCfg.getDouble("pitch", 1.0d);
+        if (soundVolume <= 0f) {
+            soundVolume = 1.0f;
+        }
+        if (soundPitch <= 0f) {
+            soundPitch = 1.0f;
+        }
     }
 
     private void loadLang() {
@@ -236,6 +281,8 @@ public class ConfigManager {
         this.msgDatabaseNotLoaded = lang.getString("messages.database-not-loaded", "§8» §7Database is configured wrong, we cant access your enderchest, sorry.");
         this.msgBlacklist = lang.getString("messages.blacklist", "§8» §7You can't put this item in the enderchest.");
         this.msgReload = lang.getString("messages.reload", "§8» §7Successfully reloaded the plugin §f§lHucznyEnderchest§r§7.");
+        this.msgReloadWarnings = lang.getString("messages.reload-warnings",
+                "§8» §eConfiguration reloaded, but §c%warnings% warning(s) §ewere found - check the console.");
 
         this.msgMigrationSuccess = lang.getString("messages.migration.success", "§8» §7Successfully migrated files from §c%previous% format §7to §a%new% format");
         this.msgMigrationFailed = lang.getString("messages.migration.failed", "§8» §7While doing the migration something went wrong.. check the console for more info!");
@@ -303,14 +350,16 @@ public class ConfigManager {
         }
     }
 
-    private void loadPages(FileConfiguration config) {
+    private List<String> loadPages(FileConfiguration config) {
+        List<String> warnings = new ArrayList<>();
+
         this.selectorEnabled = config.getBoolean("pages.selector.enabled", true);
         this.selectorBackFirst = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.back.first"), Material.BARRIER, "&cThis is the first page!");
         this.selectorBackDefault = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.back.default"), Material.ARROW, "&cPrevious page!");
         this.selectorNextLast = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.next.last"), Material.BARRIER, "&cThis is the last page!");
         this.selectorNextDefault = ActionItemConfig.fromSection(config.getConfigurationSection("pages.selector.actions.next.default"), Material.ARROW, "&aNext page!");
 
-        this.selectorPages.clear();
+        List<SelectorPageConfig> pagesLocal = new ArrayList<>();
         List<?> rawPagesList = config.getList("pages.selector.pages");
         if (rawPagesList != null) {
             for (int i = 0; i < rawPagesList.size(); i++) {
@@ -319,13 +368,21 @@ public class ConfigManager {
                     if (pageMap.get("title") == null && pageMap.get("page") instanceof Map<?, ?> inner) {
                         pageMap = inner;
                     }
+                    String path = "pages.selector.pages[" + i + "]";
                     String title = pageMap.get("title") != null ? pageMap.get("title").toString() : "§8Enderchest Page (#" + (i + 1) + ")";
                     int size = 3;
                     if (pageMap.get("size") != null) {
                         try {
                             size = Integer.parseInt(pageMap.get("size").toString());
-                        } catch (NumberFormatException ignored) {}
+                        } catch (NumberFormatException ignored) {
+                            warnings.add(path + ".size: '" + pageMap.get("size") + "' is not a number, using 3");
+                        }
                     }
+                    if (size < 1 || size > 6) {
+                        warnings.add(path + ".size: " + size + " is out of range (1-6), using 3");
+                        size = 3;
+                    }
+                    int inventorySize = size * 9;
 
                     Map<Integer, String> actionSlots = new HashMap<>();
                     Map<Integer, Material> decorationSlots = new HashMap<>();
@@ -345,9 +402,23 @@ public class ConfigManager {
                         parseEnderchestSlots(slotsMap.get("enderchests"), enderchestSlots);
                     }
 
-                    this.selectorPages.add(new SelectorPageConfig(i, title, size, actionSlots, decorationSlots, enderchestSlots));
+                    // Slots outside the inventory would make Inventory#setItem throw at runtime
+                    dropOutOfRange(actionSlots, inventorySize, path + ".slots.actions", warnings);
+                    dropOutOfRange(decorationSlots, inventorySize, path + ".slots.decoration", warnings);
+                    dropOutOfRange(enderchestSlots, inventorySize, path + ".slots.enderchests", warnings);
+                    dropUnsupportedActions(actionSlots, Set.of("PREVIOUS", "NEXT"), path + ".slots.actions", warnings);
+                    for (int slot : actionSlots.keySet()) {
+                        if (decorationSlots.containsKey(slot)) {
+                            warnings.add(path + ": slot " + slot + " is used by both an action and a decoration (action wins)");
+                        }
+                    }
+
+                    pagesLocal.add(new SelectorPageConfig(pagesLocal.size(), title, size, actionSlots, decorationSlots, enderchestSlots));
                 }
             }
+        }
+        if (pagesLocal.isEmpty()) {
+            warnings.add("pages.selector.pages: no selector page could be loaded");
         }
 
         this.chestBackFirst = ActionItemConfig.fromSection(config.getConfigurationSection("pages.enderchests.actions.back.first"), Material.BARRIER, "&cThis is the first page!");
@@ -364,7 +435,7 @@ public class ConfigManager {
         this.storageMid = config.getString("pages.enderchests.placeholders.status.storage.mid", "&e{COUNT}x ITEM(S)");
         this.storageEmpty = config.getString("pages.enderchests.placeholders.status.storage.empty", "&aEMPTY");
 
-        this.chestConfigs.clear();
+        Map<Integer, EnderChestConfig> chestsLocal = new LinkedHashMap<>();
         ConfigurationSection ecSection = config.getConfigurationSection("pages.enderchests");
         if (ecSection != null) {
             for (String key : ecSection.getKeys(false)) {
@@ -374,8 +445,12 @@ public class ConfigManager {
                 ConfigurationSection sec = ecSection.getConfigurationSection(key);
                 if (sec == null) continue;
 
+                String path = "pages.enderchests." + key;
                 List<Integer> ids = RangeUtil.parseRange(key);
-                if (ids.isEmpty()) continue;
+                if (ids.isEmpty()) {
+                    warnings.add(path + ": '" + key + "' is not a valid id/id range (expected e.g. '1' or '1;3')");
+                    continue;
+                }
 
                 String displayname = sec.getString("displayname", "§7Enderchest");
                 String title = sec.getString("title", "§7Opened: Enderchest #{ID}");
@@ -383,12 +458,19 @@ public class ConfigManager {
                 List<String> loreLocked = sec.getStringList("lore.locked");
                 String permissionNode = sec.getString("permission-node", "");
                 int size = sec.getInt("size", 6);
+                if (size < 1 || size > 6) {
+                    warnings.add(path + ".size: " + size + " is out of range (1-6), using 6");
+                    size = 6;
+                }
+                int inventorySize = size * 9;
 
-                Set<Integer> itemSlots = new HashSet<>();
+                Set<Integer> itemSlots = new LinkedHashSet<>();
                 Object rawItems = sec.get("slots.items");
                 if (rawItems instanceof List<?> list) {
                     for (Object itemObj : list) {
-                        itemSlots.addAll(RangeUtil.parseRange(itemObj.toString()));
+                        if (itemObj != null) {
+                            itemSlots.addAll(RangeUtil.parseRange(itemObj.toString()));
+                        }
                     }
                 } else if (rawItems != null) {
                     itemSlots.addAll(RangeUtil.parseRange(rawItems.toString()));
@@ -403,20 +485,94 @@ public class ConfigManager {
                 Object rawAct = sec.get("slots.actions");
                 parseActionSlots(rawAct, actSlots);
 
+                dropOutOfRange(decoSlots, inventorySize, path + ".slots.decoration", warnings);
+                dropOutOfRange(actSlots, inventorySize, path + ".slots.actions", warnings);
+                dropUnsupportedActions(actSlots, Set.of("PREVIOUS", "NEXT", "MAINMENU", "SEARCH"), path + ".slots.actions", warnings);
+
+                itemSlots.removeIf(slot -> {
+                    if (slot == null || slot < 0 || slot >= inventorySize) {
+                        warnings.add(path + ".slots.items: slot " + slot + " is outside of the inventory (" + inventorySize + " slots) - ignored");
+                        return true;
+                    }
+                    if (decoSlots.containsKey(slot) || actSlots.containsKey(slot)) {
+                        warnings.add(path + ".slots.items: slot " + slot + " is also an action/decoration slot, "
+                                + "items placed there would be invisible - slot removed from storage");
+                        return true;
+                    }
+                    return false;
+                });
+
                 if (itemSlots.isEmpty()) {
-                    int totalSlots = size * 9;
-                    for (int s = 0; s < totalSlots; s++) {
+                    for (int s = 0; s < inventorySize; s++) {
                         if (!decoSlots.containsKey(s) && !actSlots.containsKey(s)) {
                             itemSlots.add(s);
                         }
                     }
                 }
+                if (itemSlots.isEmpty()) {
+                    warnings.add(path + ": no storage slot left - players cannot store anything in this enderchest");
+                }
+
+                Set<Integer> frozenItemSlots = Collections.unmodifiableSet(itemSlots);
+                Map<Integer, Material> frozenDecoSlots = Collections.unmodifiableMap(decoSlots);
+                Map<Integer, String> frozenActSlots = Collections.unmodifiableMap(actSlots);
 
                 for (int id : ids) {
-                    EnderChestConfig ecc = new EnderChestConfig(id, displayname, title, loreUnlocked, loreLocked,
-                            permissionNode, size, itemSlots, decoSlots, actSlots);
-                    chestConfigs.put(id, ecc);
+                    if (chestsLocal.containsKey(id)) {
+                        warnings.add(path + ": enderchest id " + id + " is defined more than once (the last definition wins)");
+                    }
+                    chestsLocal.put(id, new EnderChestConfig(id, displayname, title, loreUnlocked, loreLocked,
+                            permissionNode, size, frozenItemSlots, frozenDecoSlots, frozenActSlots));
                 }
+            }
+        }
+        if (chestsLocal.isEmpty()) {
+            warnings.add("pages.enderchests: no enderchest configured - players cannot open anything");
+        }
+
+        // Cross-validate: every entry in the selector has to point to an existing enderchest
+        for (SelectorPageConfig page : pagesLocal) {
+            for (Map.Entry<Integer, Integer> entry : page.getEnderchestSlots().entrySet()) {
+                if (!chestsLocal.containsKey(entry.getValue())) {
+                    warnings.add("pages.selector.pages[" + page.getPageIndex() + "].slots.enderchests: slot "
+                            + entry.getKey() + " points to enderchest id " + entry.getValue() + " which is not configured");
+                }
+            }
+        }
+
+        this.selectorPages = List.copyOf(pagesLocal);
+        this.chestConfigs = Collections.unmodifiableMap(chestsLocal);
+        this.maxChestId = chestsLocal.keySet().stream().max(Integer::compareTo).orElse(1);
+        this.firstChestId = chestsLocal.isEmpty() ? 1 : chestsLocal.keySet().iterator().next();
+        return warnings;
+    }
+
+    /**
+     * Removes slots that would make {@code Inventory#setItem} throw at runtime.
+     */
+    private static <V> void dropOutOfRange(Map<Integer, V> slots, int inventorySize, String path, List<String> warnings) {
+        Iterator<Map.Entry<Integer, V>> iterator = slots.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<Integer, V> entry = iterator.next();
+            if (entry.getKey() == null || entry.getKey() < 0 || entry.getKey() >= inventorySize) {
+                warnings.add(path + ": slot " + entry.getKey() + " is outside of the inventory (" + inventorySize + " slots) - ignored");
+                iterator.remove();
+            }
+        }
+    }
+
+    /**
+     * Drops action types the GUI never handles (usually a typo in config.yml).
+     */
+    private static void dropUnsupportedActions(Map<Integer, String> actionSlots, Set<String> supported, String path,
+                                               List<String> warnings) {
+        Iterator<Map.Entry<Integer, String>> iterator = actionSlots.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<Integer, String> entry = iterator.next();
+            if (!supported.contains(entry.getValue().toUpperCase(Locale.ROOT))) {
+                warnings.add(path + ": slot " + entry.getKey() + " uses unknown action '" + entry.getValue()
+                        + "' (supported: " + String.join(", ", supported) + ")");
+                iterator.remove();
             }
         }
     }
@@ -516,6 +672,10 @@ public class ConfigManager {
         return listenToBlock;
     }
 
+    public boolean isMetricsEnabled() {
+        return metricsEnabled;
+    }
+
     public String getLangFileName() {
         return langFileName;
     }
@@ -556,6 +716,21 @@ public class ConfigManager {
         return soundPrevious;
     }
 
+    public float getSoundVolume() {
+        return soundVolume;
+    }
+
+    public float getSoundPitch() {
+        return soundPitch;
+    }
+
+    /**
+     * @return human-readable configuration problems found during the last {@link #load()}
+     */
+    public List<String> getLoadWarnings() {
+        return loadWarnings;
+    }
+
     public List<String> getMsgHelp() {
         return msgHelp;
     }
@@ -578,6 +753,10 @@ public class ConfigManager {
 
     public String getMsgReload() {
         return msgReload;
+    }
+
+    public String getMsgReloadWarnings() {
+        return msgReloadWarnings;
     }
 
     public String getMsgMigrationSuccess() {
@@ -787,11 +966,11 @@ public class ConfigManager {
     }
 
     public int getMaxChestId() {
-        return chestConfigs.keySet().stream().max(Integer::compareTo).orElse(1);
+        return maxChestId;
     }
 
     public int getFirstChestId() {
-        return chestConfigs.isEmpty() ? 1 : chestConfigs.keySet().iterator().next();
+        return firstChestId;
     }
 
     // --- Static parsers ---

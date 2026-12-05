@@ -2,10 +2,13 @@ package hukalan.hucznyEnderChest.command;
 
 import hukalan.hucznyEnderChest.Main;
 import hukalan.hucznyEnderChest.config.ConfigManager;
+import hukalan.hucznyEnderChest.config.EnderChestConfig;
 import hukalan.hucznyEnderChest.database.DatabaseType;
 import hukalan.hucznyEnderChest.search.ItemMatcher;
 import hukalan.hucznyEnderChest.search.SearchService;
 import hukalan.hucznyEnderChest.util.ChatUtil;
+import hukalan.hucznyEnderChest.util.PlayerResolver;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -20,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
 
@@ -27,7 +31,8 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
     private final ConfigManager configManager;
     private final SearchService searchService;
 
-    private static final List<String> DB_TYPES = List.of("H2", "MySQL", "SQLite");
+    private static final List<String> DB_SOURCE_TYPES = List.of("H2", "MySQL", "SQLite", "Vanilla");
+    private static final List<String> DB_TARGET_TYPES = List.of("H2", "MySQL", "SQLite");
 
     public AdminEnderChestCommand(Main plugin, ConfigManager configManager, SearchService searchService) {
         this.plugin = plugin;
@@ -46,6 +51,7 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
         String cmdReload = configManager.getCmdReload();
         String cmdMigration = configManager.getCmdMigration();
         String cmdSearch = configManager.getCmdSearch();
+        String cmdClear = configManager.getCmdClear();
 
         if (args.length == 0 || args[0].equalsIgnoreCase(cmdHelp) || args[0].equalsIgnoreCase("help")) {
             ChatUtil.sendMessages(sender, configManager.getMsgHelp());
@@ -53,13 +59,24 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
         }
 
         if (args[0].equalsIgnoreCase(cmdReload) || args[0].equalsIgnoreCase("reload")) {
-            plugin.reloadPluginConfig();
-            ChatUtil.sendMessage(sender, configManager.getMsgReload());
+            int warnings = plugin.reloadPluginConfig();
+            String warningsMsg = configManager.getMsgReloadWarnings();
+            if (warnings > 0 && warningsMsg != null && !warningsMsg.isEmpty()) {
+                // Never send "reloaded successfully" together with warnings - pick one message
+                ChatUtil.sendMessage(sender, warningsMsg.replace("%warnings%", String.valueOf(warnings)));
+            } else {
+                ChatUtil.sendMessage(sender, configManager.getMsgReload());
+            }
             return true;
         }
 
         if (args[0].equalsIgnoreCase(cmdSearch) || args[0].equalsIgnoreCase("search")) {
             handleSearchCommand(sender, label, args);
+            return true;
+        }
+
+        if (args[0].equalsIgnoreCase(cmdClear) || args[0].equalsIgnoreCase("clear")) {
+            handleClearCommand(sender, args);
             return true;
         }
 
@@ -84,12 +101,21 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
                 return true;
             }
 
+            if (to == DatabaseType.VANILLA) {
+                ChatUtil.sendMessage(sender, configManager.getMsgMigrationTypeOnlyFrom());
+                return true;
+            }
+
             if (from == to) {
                 ChatUtil.sendMessage(sender, configManager.getMsgMigrationSameDatabases());
                 return true;
             }
 
-            plugin.getDatabaseManager().migrate(from, to, (success) -> {
+            int firstChestId = configManager.getFirstChestId();
+            EnderChestConfig firstCfg = configManager.getChestConfig(firstChestId);
+            int targetRows = firstCfg != null ? firstCfg.getSize() : 3;
+
+            plugin.getDatabaseManager().migrate(from, to, firstChestId, targetRows, (success) -> {
                 if (success) {
                     String msg = configManager.getMsgMigrationSuccess()
                             .replace("%previous%", from.name())
@@ -145,6 +171,80 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
         searchService.executeAdminSearch(sender, criteria);
     }
 
+    private void handleClearCommand(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            ChatUtil.sendMessage(sender, configManager.getMsgClearUsage());
+            return;
+        }
+
+        if (!plugin.getDatabaseManager().isFunctional()) {
+            ChatUtil.sendMessage(sender, configManager.getMsgDatabaseNotLoaded());
+            return;
+        }
+
+        String target = args[1];
+        if ("*".equals(target)) {
+            if (sender instanceof Player) {
+                ChatUtil.sendMessage(sender, configManager.getMsgClearOnlyConsole());
+                return;
+            }
+            plugin.getMenuManager().clearAllLiveInventories();
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    plugin.getDatabaseManager().clearAllPlayers();
+                    Bukkit.getScheduler().runTask(plugin, () ->
+                            ChatUtil.sendMessage(sender, configManager.getMsgClearSuccessAll()));
+                } catch (Exception e) {
+                    plugin.getLogger().severe("Failed to clear all players' enderchests: " + e.getMessage());
+                    Bukkit.getScheduler().runTask(plugin, () -> sendClearFailed(sender));
+                }
+            });
+            return;
+        }
+
+        Player onlineTarget = Bukkit.getPlayer(target);
+        if (onlineTarget != null) {
+            UUID targetUuid = onlineTarget.getUniqueId();
+            String resolvedName = onlineTarget.getName();
+            clearResolvedPlayer(sender, targetUuid, resolvedName);
+            return;
+        }
+
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            PlayerResolver.ResolvedPlayer resolved =
+                    PlayerResolver.resolve(target, plugin.getDatabaseManager());
+
+            if (resolved == null) {
+                Bukkit.getScheduler().runTask(plugin, () ->
+                        ChatUtil.sendMessage(sender, configManager.getMsgUnknownPlayer()));
+                return;
+            }
+
+            Bukkit.getScheduler().runTask(plugin, () -> clearResolvedPlayer(sender, resolved.uuid(), resolved.name()));
+        });
+    }
+
+    private void clearResolvedPlayer(CommandSender sender, UUID targetUuid, String resolvedName) {
+        plugin.getMenuManager().clearLiveInventoriesForPlayer(targetUuid);
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                plugin.getDatabaseManager().clearPlayer(targetUuid);
+                Bukkit.getScheduler().runTask(plugin, () ->
+                        ChatUtil.sendMessage(sender, configManager.getMsgClearSuccess().replace("{player}", resolvedName)));
+            } catch (Exception e) {
+                plugin.getLogger().severe("Failed to clear enderchests for " + resolvedName + ": " + e.getMessage());
+                Bukkit.getScheduler().runTask(plugin, () -> sendClearFailed(sender));
+            }
+        });
+    }
+
+    private void sendClearFailed(CommandSender sender) {
+        String failedMsg = configManager.getMsgClearFailed();
+        if (failedMsg != null && !failedMsg.isEmpty()) {
+            ChatUtil.sendMessage(sender, failedMsg);
+        }
+    }
+
     @Override
     public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command cmd, @NotNull String label, @NotNull String[] args) {
         if (sender instanceof Player player && !player.hasPermission("hucznyenderchest.admin")) {
@@ -155,7 +255,8 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
         String cmdReload = configManager.getCmdReload();
         String cmdMigration = configManager.getCmdMigration();
         String cmdSearch = configManager.getCmdSearch();
-        List<String> subCommands = List.of(cmdHelp, cmdMigration, cmdSearch, cmdReload);
+        String cmdClear = configManager.getCmdClear();
+        List<String> subCommands = List.of(cmdHelp, cmdMigration, cmdSearch, cmdReload, cmdClear);
 
         if (args.length == 1) {
             List<String> matches = new ArrayList<>();
@@ -200,10 +301,24 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
             return matches;
         }
 
+        if (args.length == 2 && (args[0].equalsIgnoreCase(cmdClear) || args[0].equalsIgnoreCase("clear"))) {
+            List<String> matches = new ArrayList<>();
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            if (!(sender instanceof Player) && "*".startsWith(prefix)) {
+                matches.add("*");
+            }
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                if (p.getName().toLowerCase(Locale.ROOT).startsWith(prefix)) {
+                    matches.add(p.getName());
+                }
+            }
+            return matches;
+        }
+
         if (args.length == 2 && (args[0].equalsIgnoreCase(cmdMigration) || args[0].equalsIgnoreCase("migration"))) {
             List<String> matches = new ArrayList<>();
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            for (String db : DB_TYPES) {
+            for (String db : DB_SOURCE_TYPES) {
                 if (db.toLowerCase(Locale.ROOT).startsWith(prefix)) {
                     matches.add(db);
                 }
@@ -215,7 +330,7 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
             List<String> matches = new ArrayList<>();
             String fromArg = args[1];
             String prefix = args[2].toLowerCase(Locale.ROOT);
-            for (String db : DB_TYPES) {
+            for (String db : DB_TARGET_TYPES) {
                 if (!db.equalsIgnoreCase(fromArg) && db.toLowerCase(Locale.ROOT).startsWith(prefix)) {
                     matches.add(db);
                 }

@@ -34,6 +34,7 @@ messages:
   database-not-loaded: "&8» &7Database is configured wrong, we cant access your enderchest, sorry."
   blacklist: "&8» &7You can't put this item in the enderchest."
   reload: "&8» &7Succesfully reloaded the plugin &f&lHucznyEnderchest&r&7."
+  reload-warnings: "&8» &eConfiguration reloaded, but &c%warnings% warning(s) &ewere found - check the console."
   update:
     - ""
     - "&8» &7A new update is &aavailable &7for &eHucznyEnderChest&7!"

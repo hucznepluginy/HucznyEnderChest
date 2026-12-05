@@ -28,6 +28,8 @@ settings:
   command-priority: "HIGHEST"
   # Which language file should the plugin use for the messages?
   lang: "en.yml"
+  # Should the plugin send anonymous usage statistics to bStats? (https://bstats.org/plugin/bukkit/HucznyEnderChest/35737)
+  metrics: true
   # Update Checker section
   update-checker:
     # Should the plugin check if there's new version available at the start of the server?

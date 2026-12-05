@@ -4,7 +4,7 @@
 
 ### An enderchest plugin that you can set however you want!
 
-<img src="https://img.shields.io/badge/VERSION-1.3.0-blue?style=for-the-badge" alt="Version" /> <img src="https://img.shields.io/badge/MINECRAFT-1.21%20--%2026.3-yellow?style=for-the-badge" alt="Minecraft" /> <img src="https://img.shields.io/badge/CUSTOMIZATION-FULL-brightgreen?style=for-the-badge" alt="Full Customization" /> <a href="https://discord.gg/JpbpRBqSjV"><img src="https://img.shields.io/badge/DISCORD-JOIN%20SERVER-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
+<img src="https://img.shields.io/badge/VERSION-1.4.0-blue?style=for-the-badge" alt="Version" /> <img src="https://img.shields.io/badge/MINECRAFT-1.21%20--%2026.3-yellow?style=for-the-badge" alt="Minecraft" /> <img src="https://img.shields.io/badge/CUSTOMIZATION-FULL-brightgreen?style=for-the-badge" alt="Full Customization" /> <a href="https://discord.gg/JpbpRBqSjV"><img src="https://img.shields.io/badge/DISCORD-JOIN%20SERVER-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
 
 ---
 
@@ -50,11 +50,12 @@
 
 - **Admin view** for other enderchests (it has to be there)
 - **Admin-bypass view** (where you can access other player's enderchests even if they dont have access to those)
-- Use **different databases** (H2, SQLite, MySQL)
+- Use **different databases** (H2, SQLite, MySQL) — the JDBC drivers are **bundled**, nothing else to install
+- **Automatic configuration validation** — broken materials, out-of-range slots, overlapping slots or selector entries pointing to unknown enderchest ids are reported in the console (and after `/aec reload` on the command output)
 - Easily **migrate** between **databases** (you can use H2 and when you need to switch just configure MySQL in the config and migrate from H2 to MySQL whenever you want)
 - Migrate from **Vanilla** (example: `/aec migrate Vanilla H2`)
 - Easily **reload whole configuration** (literally everything you can edit it will be reloaded with one command, no restart required)
-- bStats is working but you can always disable it in the config
+- bStats is working but you can always disable it in the config (`settings.metrics: false`)
 - Update Checker is only at the server start which you can also disable in the config
 - Some limitations for players (you can't use commands/chat/walk while having an enderchest opened) you can disable it in config
 - Disable enderchest when being in Creative
@@ -100,3 +101,13 @@ Aliases: `/ec`, `/hucznyec`, `/hucznyenderchest` & `/aec`, `/ahucznyec`, `/ahucz
 | `hucznyenderchest.others.exempt` | Bypass players from having other admins to view their enderchests |
 | `hucznyenderchest.others.exempt.modify` | Bypass players from having other admins to modify their enderchests |
 | `hucznyenderchest.admin` | Access to `/aenderchest` and all sub-commands + Update Info |
+
+<div align="center">
+
+# Build from source
+
+</div>
+
+1. **Requirements:** JDK 21+ and Maven 3.9+.
+2. `mvn clean package` — runs the unit tests and produces `target/HucznyEnderChest-<version>.jar`.
+3. `mvn test` alone runs only the unit tests (no server required).

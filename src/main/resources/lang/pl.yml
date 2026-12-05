@@ -30,6 +30,7 @@ messages:
   database-not-loaded: "&8» &7Konfiguracja baza danych jest błędna, lub nie można połączyć się z wybranym serwerem."
   blacklist: "&8» &7Nie możesz schować tego przedmiotu do enderchest."
   reload: "&8» &7Pomyślnie przeładowano konfigurację pluginu &f&lHucznyEnderchest&r&7."
+  reload-warnings: "&8» &eKonfiguracja przeładowana, ale znaleziono &c%warnings% &eostrzeżeń - sprawdź konsolę."
   update:
     - ""
     - "&8» &7Dostępna jest &anowa aktualizacja &7dla &eHucznyEnderChest&7!"

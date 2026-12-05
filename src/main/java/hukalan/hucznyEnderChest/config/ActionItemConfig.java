@@ -19,11 +19,30 @@ public class ActionItemConfig {
     private final List<String> lore;
     private final boolean glowing;
 
+    /** Pre-coloured at load time so opening a GUI never re-runs the colour parser. */
+    private final String coloredName;
+    private final List<String> coloredLore;
+    private final boolean hasPlaceholders;
+
+    /** Cached prototype; {@link #createItemStack(Map)} returns clones of it. */
+    private volatile ItemStack prototype;
+
     public ActionItemConfig(Material material, String displayName, List<String> lore, boolean glowing) {
         this.material = material != null ? material : Material.BARRIER;
         this.displayName = displayName != null ? displayName : "";
-        this.lore = lore != null ? lore : Collections.emptyList();
+        this.lore = lore != null ? List.copyOf(lore) : Collections.emptyList();
         this.glowing = glowing;
+
+        this.coloredName = ChatUtil.color(this.displayName);
+        boolean placeholders = containsPlaceholder(this.displayName);
+        List<String> loreBuffer = new ArrayList<>(this.lore.size());
+        for (String line : this.lore) {
+            String safeLine = line != null ? line : "";
+            placeholders |= containsPlaceholder(safeLine);
+            loreBuffer.add(ChatUtil.color(safeLine));
+        }
+        this.coloredLore = List.copyOf(loreBuffer);
+        this.hasPlaceholders = placeholders;
     }
 
     public static ActionItemConfig fromSection(ConfigurationSection section, Material defaultMaterial, String defaultName) {
@@ -45,39 +64,68 @@ public class ActionItemConfig {
     }
 
     public ItemStack createItemStack(Map<String, String> placeholders) {
+        if (placeholders == null || placeholders.isEmpty() || !hasPlaceholders) {
+            return prototype().clone();
+        }
+        return build(placeholders);
+    }
+
+    private ItemStack prototype() {
+        ItemStack cached = this.prototype;
+        if (cached == null) {
+            cached = build(null);
+            this.prototype = cached;
+        }
+        return cached;
+    }
+
+    private ItemStack build(Map<String, String> placeholders) {
         ItemStack item = new ItemStack(material);
         ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            String name = displayName;
-            if (placeholders != null) {
-                for (Map.Entry<String, String> entry : placeholders.entrySet()) {
+        if (meta == null) {
+            return item;
+        }
+
+        String name = coloredName;
+        if (placeholders != null) {
+            for (Map.Entry<String, String> entry : placeholders.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
                     name = name.replace(entry.getKey(), entry.getValue());
                 }
             }
-            meta.setDisplayName(ChatUtil.color(name));
+        }
+        // Placeholder values are config/live data and may contain colour codes themselves
+        meta.setDisplayName(placeholders == null ? name : ChatUtil.color(name));
 
-            List<String> coloredLore = new ArrayList<>();
-            for (String line : lore) {
-                String l = line;
-                if (placeholders != null) {
-                    for (Map.Entry<String, String> entry : placeholders.entrySet()) {
-                        l = l.replace(entry.getKey(), entry.getValue());
+        if (coloredLore.isEmpty() || placeholders == null) {
+            meta.setLore(coloredLore);
+        } else {
+            List<String> lines = new ArrayList<>(coloredLore.size());
+            for (String line : coloredLore) {
+                String formatted = line;
+                for (Map.Entry<String, String> entry : placeholders.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        formatted = formatted.replace(entry.getKey(), entry.getValue());
                     }
                 }
-                coloredLore.add(ChatUtil.color(l));
+                lines.add(ChatUtil.color(formatted));
             }
-            meta.setLore(coloredLore);
-
-            if (glowing) {
-                try {
-                    meta.setEnchantmentGlintOverride(true);
-                } catch (Throwable t) {
-                    meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-                }
-            }
-            item.setItemMeta(meta);
+            meta.setLore(lines);
         }
+
+        if (glowing) {
+            try {
+                meta.setEnchantmentGlintOverride(true);
+            } catch (Throwable t) {
+                meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
+            }
+        }
+        item.setItemMeta(meta);
         return item;
+    }
+
+    private static boolean containsPlaceholder(String text) {
+        return text != null && text.indexOf('%') >= 0;
     }
 
     public Material getMaterial() {

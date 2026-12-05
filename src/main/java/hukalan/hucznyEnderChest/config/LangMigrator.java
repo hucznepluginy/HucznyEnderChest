@@ -18,6 +18,9 @@ import java.util.regex.Pattern;
  * Keys added per version:
  *  v1.2: messages.update  (list under messages:)
  *  v1.3: commands.search, commands.search-strict, commands.search-shulker, messages.search.*
+ *  v1.4: commands.clear, messages.protect.*, messages.clear.*,
+ *        messages.migration.known-errors.type-only-from, messages.reload-warnings,
+ *        messages.help entry for /aec clear
  */
 public class LangMigrator {
 
@@ -50,8 +53,27 @@ public class LangMigrator {
             return;
         }
 
-        boolean changed = false;
+        String migrated = migrateContent(content, locale);
+        if (migrated.equals(content)) return;
 
+        try {
+            Files.write(langFile.toPath(), migrated.getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+        } catch (IOException e) {
+            log.severe("[LangMigrator] Failed to save " + langFile.getName() + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * Applies every version specific language migration to raw {@code lang/*.yml} text.
+     *
+     * <p>A pure string operation (no file access, no plugin instance), so the migration can be
+     * unit tested. Returns the input unchanged when the file already contains every key.</p>
+     *
+     * @param content raw YAML text of a language file
+     * @param locale  {@code "en"} or {@code "pl"} - decides the language of the inserted messages
+     */
+    static String migrateContent(String content, String locale) {
         // --- v1.2: messages.update ---
         if (!hasKeyInSection(content, "messages:", "update:")) {
             String block = locale.equals("pl") ? UPDATE_BLOCK_PL : UPDATE_BLOCK_EN;
@@ -60,30 +82,20 @@ public class LangMigrator {
                 int migrationIdx = content.indexOf("  migration:", messagesIdx);
                 if (migrationIdx >= 0) {
                     content = content.substring(0, migrationIdx) + block + "\n" + content.substring(migrationIdx);
-                    changed = true;
                 } else {
                     content = content + "\n" + block;
-                    changed = true;
                 }
             }
         } else if (!content.contains("](http")) {
-            String updated = content
+            content = content
                     .replace("&aModrinth &7or &fGitHub", MODRINTH_LINK + " &7or " + GITHUB_LINK)
                     .replace("&aModrinth &7lub &fGitHub", MODRINTH_LINK + " &7lub " + GITHUB_LINK);
-            if (!updated.equals(content)) {
-                content = updated;
-                changed = true;
-            }
         }
 
         // --- v1.3: commands.search, commands.search-strict, commands.search-shulker ---
         String commandsAdd = buildMissingCommandLines(content, locale);
         if (!commandsAdd.isEmpty()) {
-            String updated = insertAtEndOfCommandsSection(content, commandsAdd);
-            if (!updated.equals(content)) {
-                content = updated;
-                changed = true;
-            }
+            content = insertAtEndOfCommandsSection(content, commandsAdd);
         }
 
         // --- v1.3: messages.search ---
@@ -93,7 +105,6 @@ public class LangMigrator {
                 content = content + "\n";
             }
             content = content + searchBlock;
-            changed = true;
         }
 
         // --- v1.4: messages.protect ---
@@ -104,11 +115,9 @@ public class LangMigrator {
                 int dbNotLoadedIdx = content.indexOf("  database-not-loaded:", messagesIdx);
                 if (dbNotLoadedIdx >= 0) {
                     content = content.substring(0, dbNotLoadedIdx) + protectBlock + "\n" + content.substring(dbNotLoadedIdx);
-                    changed = true;
                 } else {
                     if (!content.endsWith("\n")) content += "\n";
                     content += protectBlock + "\n";
-                    changed = true;
                 }
             }
         }
@@ -121,7 +130,6 @@ public class LangMigrator {
             Matcher m = Pattern.compile("(?m)^      unknow:.*$").matcher(content);
             if (m.find()) {
                 content = content.substring(0, m.end()) + "\n" + typeOnlyFromLine + content.substring(m.end());
-                changed = true;
             }
         }
 
@@ -133,26 +141,110 @@ public class LangMigrator {
                 int permIdx = content.indexOf("  permission:", messagesIdx);
                 if (permIdx >= 0) {
                     content = content.substring(0, permIdx) + clearBlock + "\n" + content.substring(permIdx);
-                    changed = true;
                 } else {
                     if (!content.endsWith("\n")) content += "\n";
                     content += clearBlock + "\n";
-                    changed = true;
                 }
             }
         }
 
-        if (changed) {
-            try {
-                Files.write(langFile.toPath(), content.getBytes(StandardCharsets.UTF_8),
-                        StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
-            } catch (IOException e) {
-                log.severe("[LangMigrator] Failed to save " + langFile.getName() + ": " + e.getMessage());
-            }
-        }
+        // --- v1.4: messages.reload-warnings ---
+        content = addReloadWarningsIfMissing(content, locale);
+
+        // --- v1.4: messages.help entry for /aec clear ---
+        content = addClearHelpLineIfMissing(content, locale);
+
+        return content;
     }
 
-    private String buildMissingCommandLines(String content, String locale) {
+    /**
+     * v1.4: adds {@code messages.reload-warnings} right after {@code messages.reload}, so old
+     * language files can report config warnings from {@code /aec reload}.
+     */
+    private static String addReloadWarningsIfMissing(String content, String locale) {
+        if (hasKeyInSection(content, "messages:", "reload-warnings:")) return content;
+
+        int messagesIdx = content.indexOf("messages:");
+        if (messagesIdx < 0) return content;
+
+        // commands.reload exists as well - only the messages one is the insertion anchor
+        Matcher reloadMatcher = Pattern.compile("(?m)^  reload:.*$").matcher(content);
+        if (!reloadMatcher.find(messagesIdx)) return content;
+
+        String line = locale.equals("pl")
+                ? "  reload-warnings: \"&8» &eKonfiguracja przeładowana, ale znaleziono &c%warnings% &eostrzeżeń - sprawdź konsolę.\""
+                : "  reload-warnings: \"&8» &eConfiguration reloaded, but &c%warnings% warning(s) &ewere found - check the console.\"";
+
+        return content.substring(0, reloadMatcher.end()) + "\n" + line + content.substring(reloadMatcher.end());
+    }
+
+    /**
+     * v1.4: adds the {@code /aec clear} entry to {@code messages.help} when an old language file
+     * still lists only the pre-1.4 commands. The command name is taken from
+     * {@code commands.clear}, so a renamed command is respected.
+     */
+    private static String addClearHelpLineIfMissing(String content, String locale) {
+        String clearCommand = readCommandsValue(content, "clear", locale.equals("pl") ? "wyczysc" : "clear");
+
+        int messagesIdx = content.indexOf("messages:");
+        if (messagesIdx < 0) return content;
+
+        Matcher helpMatcher = Pattern.compile("(?m)^  help:").matcher(content);
+        if (!helpMatcher.find(messagesIdx)) return content;
+
+        int helpStart = helpMatcher.end();
+        Matcher nextKey = Pattern.compile("(?m)^  [a-zA-Z0-9_-]+:").matcher(content);
+        int helpEnd = nextKey.find(helpStart) ? nextKey.start() : content.length();
+        String helpBody = content.substring(helpStart, helpEnd);
+
+        if (Pattern.compile("(?i)" + Pattern.quote(clearCommand)).matcher(helpBody).find()) {
+            return content;
+        }
+
+        String line = locale.equals("pl")
+                ? "    - \"&7 &8» &e/aec &7" + clearCommand + " [gracz | *] &8- &fCzyści enderchest gracza (lub wszystkich graczy *)\""
+                : "    - \"&7 &8» &e/aec &7" + clearCommand + " [player | *] &8- &fClears player's enderchest (or all players *)\"";
+
+        Matcher entries = Pattern.compile("(?m)^    - .*$").matcher(helpBody);
+        int lastEntryStart = -1;
+        String lastEntry = null;
+        while (entries.find()) {
+            lastEntryStart = entries.start();
+            lastEntry = entries.group();
+        }
+        if (lastEntryStart < 0 || lastEntry == null) return content;
+
+        boolean lastIsSpacer = "- \"\"".equals(lastEntry.trim());
+        if (lastIsSpacer) {
+            int insertAt = helpStart + lastEntryStart;
+            return content.substring(0, insertAt) + line + "\n" + content.substring(insertAt);
+        }
+        int insertAt = helpStart + lastEntryStart + lastEntry.length();
+        return content.substring(0, insertAt) + "\n" + line + content.substring(insertAt);
+    }
+
+    /** Reads a command alias from the {@code commands:} section of a language file. */
+    private static String readCommandsValue(String content, String key, String fallback) {
+        int commandsIdx = content.indexOf("commands:");
+        if (commandsIdx < 0) return fallback;
+
+        int messagesIdx = content.indexOf("messages:", commandsIdx);
+        String commandsBody = messagesIdx > commandsIdx
+                ? content.substring(commandsIdx, messagesIdx)
+                : content.substring(commandsIdx);
+
+        Matcher m = Pattern.compile("(?m)^  " + Pattern.quote(key) + ":\\s*(.+)$").matcher(commandsBody);
+        if (!m.find()) return fallback;
+
+        String value = m.group(1).trim();
+        if (value.length() > 1 && value.startsWith("\"") && value.endsWith("\"")) {
+            value = value.substring(1, value.length() - 1);
+        }
+        value = value.trim();
+        return value.isEmpty() ? fallback : value;
+    }
+
+    static String buildMissingCommandLines(String content, String locale) {
         StringBuilder sb = new StringBuilder();
         boolean isPl = "pl".equals(locale);
         if (!hasKeyInSection(content, "commands:", "search:")) {
@@ -171,7 +263,7 @@ public class LangMigrator {
         return sb.toString();
     }
 
-    private String insertAtEndOfCommandsSection(String content, String addition) {
+    static String insertAtEndOfCommandsSection(String content, String addition) {
         int cmdIdx = content.indexOf("commands:");
         if (cmdIdx < 0) return content;
 
@@ -199,7 +291,7 @@ public class LangMigrator {
         return before + addition + content.substring(insertPos);
     }
 
-    private boolean hasKeyInSection(String content, String sectionHeader, String key) {
+    static boolean hasKeyInSection(String content, String sectionHeader, String key) {
         int sectionIdx = content.indexOf(sectionHeader);
         if (sectionIdx < 0) return false;
 

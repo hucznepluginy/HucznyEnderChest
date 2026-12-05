@@ -15,8 +15,8 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Intercepts /ec, /enderchest, /aec, /aenderchest (and aliases, including hucznyenderchest:* prefix)
- * at LOWEST priority so it executes BEFORE any other plugin can intercept or cancel the command.
+ * Intercepts /ec, /enderchest, /aec, /aenderchest (and aliases, including hucznyenderchest:* prefix).
+ * PlayerCommandPreprocessEvent is registered dynamically in Main with settings.command-priority.
  */
 public class CommandOverrideListener implements Listener {
 
@@ -46,7 +46,6 @@ public class CommandOverrideListener implements Listener {
         this.adminEnderChestPluginCmd = adminEnderChestPluginCmd;
     }
 
-    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
     public void onPlayerCommandPreprocess(PlayerCommandPreprocessEvent e) {
         String raw = e.getMessage();
         if (raw.length() <= 1 || raw.charAt(0) != '/') return;

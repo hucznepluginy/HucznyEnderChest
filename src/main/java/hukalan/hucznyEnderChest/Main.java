@@ -6,7 +6,6 @@ import hukalan.hucznyEnderChest.config.ConfigManager;
 import hukalan.hucznyEnderChest.config.ConfigMigrator;
 import hukalan.hucznyEnderChest.config.LangMigrator;
 import hukalan.hucznyEnderChest.database.DatabaseManager;
-import hukalan.hucznyEnderChest.gui.EnderChestHolder;
 import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.listener.AdminJoinListener;
 import hukalan.hucznyEnderChest.listener.CommandOverrideListener;
@@ -15,9 +14,13 @@ import hukalan.hucznyEnderChest.metrics.MetricsManager;
 import hukalan.hucznyEnderChest.search.SearchService;
 import hukalan.hucznyEnderChest.search.SignSearchManager;
 import hukalan.hucznyEnderChest.update.UpdateChecker;
+import hukalan.hucznyEnderChest.util.ChatUtil;
+import hukalan.hucznyEnderChest.util.SoundUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.command.PluginCommand;
-import org.bukkit.inventory.ItemStack;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public class Main extends JavaPlugin {
@@ -29,6 +32,8 @@ public class Main extends JavaPlugin {
     private UpdateChecker updateChecker;
     private SearchService searchService;
     private SignSearchManager signSearchManager;
+    private CommandOverrideListener commandOverrideListener;
+    private final Listener commandPreprocessListener = new Listener() {};
 
     @Override
     public void onEnable() {
@@ -63,8 +68,10 @@ public class Main extends JavaPlugin {
             updateChecker.check(configManager.isUpdateCheckerNotify());
         }
 
-        // v1.2: bStats metrics
-        new MetricsManager(this).start();
+        // v1.2: bStats metrics (opt-out via settings.metrics)
+        if (configManager.isMetricsEnabled()) {
+            new MetricsManager(this).start();
+        }
 
         // Commands
         EnderChestCommand ecCmd = new EnderChestCommand(this, configManager, menuManager);
@@ -83,7 +90,9 @@ public class Main extends JavaPlugin {
 
         // Listeners
         Bukkit.getPluginManager().registerEvents(new EnderChestListener(this, configManager, menuManager, signSearchManager), this);
-        Bukkit.getPluginManager().registerEvents(new CommandOverrideListener(ecCmd, enderchestPluginCmd, aecCmd, aenderchestPluginCmd), this);
+        this.commandOverrideListener = new CommandOverrideListener(ecCmd, enderchestPluginCmd, aecCmd, aenderchestPluginCmd);
+        Bukkit.getPluginManager().registerEvents(commandOverrideListener, this);
+        registerCommandOverridePreprocess();
         Bukkit.getPluginManager().registerEvents(signSearchManager, this);
         Bukkit.getPluginManager().registerEvents(new AdminJoinListener(this, updateChecker), this);
 
@@ -100,22 +109,12 @@ public class Main extends JavaPlugin {
         }
 
         if (menuManager != null && databaseManager != null) {
-            // Wait for any in-flight async chest saves before flushing open inventories and
-            // closing pool
+            // Let in-flight async saves finish before the pool is closed, then flush open chests
             menuManager.awaitPendingSaves();
-
-            if (databaseManager.isFunctional()) {
-                menuManager.getActiveInventories().forEach((key, inv) -> {
-                    if (inv.getHolder() instanceof EnderChestHolder holder) {
-                        ItemStack[] contents = EnderChestHolder.snapshotContents(holder, inv);
-                        try {
-                            databaseManager.saveChest(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(),
-                                    inv.getSize() / 9, contents);
-                        } catch (Exception e) {
-                            getLogger().severe("Error saving enderchest on shutdown: " + e.getMessage());
-                        }
-                    }
-                });
+            // Shutdown path: scheduler is unavailable, so every open chest is flushed synchronously
+            int saved = menuManager.saveAllSync();
+            if (saved > 0) {
+                getLogger().info("Saved " + saved + " open enderchest(s) before shutdown.");
             }
         }
 
@@ -123,7 +122,17 @@ public class Main extends JavaPlugin {
             databaseManager.close();
         }
 
+        handlerListCleanup();
+
         getLogger().info("Plugin HucznyEnderChest disabled.");
+    }
+
+    private void handlerListCleanup() {
+        try {
+            HandlerList.unregisterAll(commandPreprocessListener);
+        } catch (Exception ignored) {
+            // plugin is shutting down anyway
+        }
     }
 
     private void saveResourceIfMissing(String resourcePath) {
@@ -134,6 +143,15 @@ public class Main extends JavaPlugin {
         }
     }
 
+    /**
+     * Re-points the plain command labels at our {@link PluginCommand}s so that a plugin which
+     * claimed {@code /enderchest} earlier can not steal them.
+     *
+     * <p>This only touches the Bukkit {@code knownCommands} map - never the Brigadier dispatcher -
+     * and only writes labels that currently resolve to a different command. Writing an already
+     * correct label is a no-op, which keeps the shared map structurally untouched while Paper is
+     * building command trees asynchronously.</p>
+     */
     @SuppressWarnings("unchecked")
     private void forceClaimCommandMapAliases(PluginCommand ecCmd, PluginCommand aecCmd) {
         try {
@@ -141,23 +159,76 @@ public class Main extends JavaPlugin {
             java.util.Map<String, org.bukkit.command.Command> known =
                     (java.util.Map<String, org.bukkit.command.Command>) commandMap.getClass()
                             .getMethod("getKnownCommands").invoke(commandMap);
+
+            int claimed = 0;
             if (ecCmd != null) {
-                known.put("ec", ecCmd);
-                known.put("enderchest", ecCmd);
-                known.put("hucznyec", ecCmd);
-                known.put("hucznyenderchest", ecCmd);
+                claimed += claimLabels(known, ecCmd, "ec", "enderchest", "hucznyec", "hucznyenderchest");
             }
             if (aecCmd != null) {
-                known.put("aec", aecCmd);
-                known.put("aenderchest", aecCmd);
-                known.put("ahucznyec", aecCmd);
-                known.put("ahucznyenderchest", aecCmd);
+                claimed += claimLabels(known, aecCmd, "aec", "aenderchest", "ahucznyec", "ahucznyenderchest");
             }
-        } catch (Throwable ignored) {}
+            if (claimed > 0) {
+                getLogger().info("Claimed " + claimed + " command label(s) for /ec and /aec.");
+            }
+        } catch (Throwable t) {
+            getLogger().warning("Could not claim command aliases (harmless, /ec still works): " + t.getMessage());
+        }
     }
 
-    public void reloadPluginConfig() {
+    private static int claimLabels(java.util.Map<String, org.bukkit.command.Command> known,
+                                   org.bukkit.command.Command command,
+                                   String... labels) {
+        int claimed = 0;
+        for (String label : labels) {
+            if (known.get(label) == command) {
+                continue;
+            }
+            known.put(label, command);
+            claimed++;
+        }
+        return claimed;
+    }
+
+    private void registerCommandOverridePreprocess() {
+        if (commandOverrideListener == null) return;
+        HandlerList.unregisterAll(commandPreprocessListener);
+        Bukkit.getPluginManager().registerEvent(
+                PlayerCommandPreprocessEvent.class,
+                commandPreprocessListener,
+                configManager.getCommandPriority(),
+                (listener, event) -> {
+                    if (event instanceof PlayerCommandPreprocessEvent preprocessEvent) {
+                        commandOverrideListener.onPlayerCommandPreprocess(preprocessEvent);
+                    }
+                },
+                this,
+                false
+        );
+    }
+
+    /**
+     * Reloads every configuration file.
+     *
+     * <p>Open GUIs are saved and closed first: a reload can change chest sizes, storage slots and
+     * action slots, and keeping a stale menu open would silently hide (or drop) items that are no
+     * longer stored in a storage slot.</p>
+     *
+     * @return number of configuration warnings produced by the reload
+     */
+    public int reloadPluginConfig() {
+        if (menuManager != null) {
+            menuManager.flushAndCloseAll();
+            menuManager.awaitPendingSaves();
+            menuManager.invalidatePermissions(null);
+        }
+
+        ChatUtil.clearCache();
+        SoundUtil.clearCache();
+
         configManager.load();
+        registerCommandOverridePreprocess();
+
+        return configManager.getLoadWarnings().size();
     }
 
     public static Main getInstance() {

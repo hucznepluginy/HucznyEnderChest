@@ -22,6 +22,8 @@ import java.util.logging.Level;
 
 public class DatabaseManager {
 
+    private static final int MAX_BATCH_PARAMS = 200;
+
     private final Plugin plugin;
     private DatabaseType currentType;
     private volatile HikariDataSource dataSource;
@@ -55,8 +57,10 @@ public class DatabaseManager {
         String typeStr = dbConfig.getString("type", "H2");
         DatabaseType type = DatabaseType.fromString(typeStr);
 
-        if (type == null) {
-            plugin.getLogger().warning("Unknown database type '" + typeStr + "', defaulting to H2");
+        if (type == null || type == DatabaseType.VANILLA) {
+            plugin.getLogger().warning(type == DatabaseType.VANILLA
+                    ? "VANILLA can only be used as a migration source, defaulting to H2"
+                    : "Unknown database type '" + typeStr + "', defaulting to H2");
             this.currentType = DatabaseType.H2;
         } else {
             this.currentType = type;
@@ -148,28 +152,27 @@ public class DatabaseManager {
         return new File(dataFolder, dbFileName);
     }
 
+    /**
+     * Builds the H2 base path without mangling directories that happen to contain ".db".
+     */
+    private static String h2BasePath(File file) {
+        String path = file.getAbsolutePath();
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".mv.db") || lower.endsWith(".h2.db")) {
+            return path.substring(0, path.length() - 6);
+        }
+        if (lower.endsWith(".db")) {
+            return path.substring(0, path.length() - 3);
+        }
+        return path;
+    }
+
     public boolean isFunctional() {
         HikariDataSource pool = this.dataSource;
-        if (!functional || pool == null || pool.isClosed()) {
-            return false;
-        }
-
-        if (currentType == DatabaseType.SQLITE) {
-            File file = getDatabaseFile();
-            if (!file.exists()) {
-                functional = false;
-                return false;
-            }
-        } else if (currentType == DatabaseType.H2) {
-            File file = getDatabaseFile();
-            String base = file.getAbsolutePath().replace(".db", "");
-            File mvFile = new File(base + ".mv.db");
-            if (!file.exists() && !mvFile.exists()) {
-                functional = false;
-                return false;
-            }
-        }
-        return true;
+        // Deliberately no file system checks here: this method is called from GUI hot paths and
+        // events, and a database that was deleted under a running server is already unusable
+        // (queries will fail and surface as "database-not-loaded").
+        return functional && pool != null && !pool.isClosed();
     }
 
     private Connection getConnection() throws SQLException {
@@ -186,13 +189,44 @@ public class DatabaseManager {
             s.execute("CREATE TABLE IF NOT EXISTS players (`UUID` VARCHAR(36) NOT NULL PRIMARY KEY, `NAME` VARCHAR(32) NOT NULL);");
         }
 
+        // Secondary index for the "all chests of one player" query (loadAllChests / clear)
         try (Statement s = conn.createStatement()) {
-            s.executeQuery("SELECT `CHEST_ID` FROM enderchests LIMIT 1");
-        } catch (SQLException e) {
+            s.execute("CREATE INDEX IF NOT EXISTS idx_enderchests_uuid ON enderchests (`UUID`);");
+        } catch (SQLException ignored) {
+            // Older MySQL/MariaDB versions do not support IF NOT EXISTS for indexes
+            try (Statement s = conn.createStatement()) {
+                s.execute("CREATE INDEX idx_enderchests_uuid ON enderchests (`UUID`);");
+            } catch (SQLException alsoIgnored) {
+                // index already exists - nothing to do
+            }
+        }
+
+        // v1.1 databases stored a single chest per player, without the CHEST_ID column
+        if (!hasColumn(conn, "enderchests", "CHEST_ID")) {
             try (Statement alter = conn.createStatement()) {
                 alter.execute("ALTER TABLE enderchests ADD COLUMN `CHEST_ID` INT NOT NULL DEFAULT 1");
-            } catch (SQLException ignored) {}
+            } catch (SQLException ignored) {
+                // racing plugin instances might have added it already
+            }
         }
+    }
+
+    private static boolean hasColumn(Connection conn, String table, String column) {
+        try {
+            DatabaseMetaData meta = conn.getMetaData();
+            for (String candidate : new String[]{table, table.toUpperCase(Locale.ROOT), table.toLowerCase(Locale.ROOT)}) {
+                try (ResultSet rs = meta.getColumns(conn.getCatalog(), null, candidate, null)) {
+                    while (rs.next()) {
+                        if (column.equalsIgnoreCase(rs.getString("COLUMN_NAME"))) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (SQLException ignored) {
+            // fall through: treat as missing, the ALTER below is wrapped in a try/catch
+        }
+        return false;
     }
 
     private static HikariDataSource createDataSource(DatabaseType type, File file, String host, int port, String db, String user, String pass)
@@ -203,7 +237,7 @@ public class DatabaseManager {
         switch (type) {
             case H2 -> {
                 Class.forName("org.h2.Driver");
-                String basePath = file.getAbsolutePath().replace(".db", "");
+                String basePath = h2BasePath(file);
                 config.setDriverClassName("org.h2.Driver");
                 config.setJdbcUrl("jdbc:h2:" + basePath + ";MODE=MySQL;NON_KEYWORDS=KEY,VALUE;AUTO_SERVER=TRUE");
                 config.setMaximumPoolSize(5);
@@ -245,7 +279,7 @@ public class DatabaseManager {
         return switch (type) {
             case H2 -> {
                 Class.forName("org.h2.Driver");
-                String basePath = file.getAbsolutePath().replace(".db", "");
+                String basePath = h2BasePath(file);
                 yield DriverManager.getConnection("jdbc:h2:" + basePath + ";MODE=MySQL;NON_KEYWORDS=KEY,VALUE;AUTO_SERVER=TRUE");
             }
             case SQLITE -> {
@@ -256,6 +290,7 @@ public class DatabaseManager {
                 Class.forName("com.mysql.cj.jdbc.Driver");
                 yield DriverManager.getConnection("jdbc:mysql://" + host + ":" + port + "/" + db + "?autoReconnect=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8", user, pass);
             }
+            case VANILLA -> throw new IllegalArgumentException("VANILLA does not use JDBC connections");
         };
     }
 
@@ -296,6 +331,10 @@ public class DatabaseManager {
 
     public void saveChest(UUID uuid, String name, int chestId, int rows, ItemStack[] items) throws Exception {
         String serialized = ItemStackSerializer.serialize(items);
+        // Never overwrite a stored chest with a failed (empty) serialization - that would wipe items
+        if (serialized == null || serialized.isEmpty()) {
+            throw new SQLException("Refusing to save an empty payload for " + uuid + " (chest " + chestId + ")");
+        }
         String chestSql;
         String playerSql;
 
@@ -311,25 +350,65 @@ public class DatabaseManager {
         }
 
         try (Connection conn = getConnection()) {
-            try (PreparedStatement ps = conn.prepareStatement(chestSql)) {
-                ps.setString(1, uuid.toString());
-                ps.setInt(2, chestId);
-                ps.setInt(3, rows);
-                ps.setString(4, serialized);
-                ps.executeUpdate();
+            boolean autoCommit = conn.getAutoCommit();
+            if (autoCommit) {
+                conn.setAutoCommit(false);
             }
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(chestSql)) {
+                    ps.setString(1, uuid.toString());
+                    ps.setInt(2, chestId);
+                    ps.setInt(3, rows);
+                    ps.setString(4, serialized);
+                    ps.executeUpdate();
+                }
 
-            if (name != null) {
-                try (PreparedStatement ps2 = conn.prepareStatement(playerSql)) {
-                    ps2.setString(1, uuid.toString());
-                    ps2.setString(2, name);
-                    ps2.executeUpdate();
+                if (name != null) {
+                    try (PreparedStatement ps2 = conn.prepareStatement(playerSql)) {
+                        ps2.setString(1, uuid.toString());
+                        ps2.setString(2, name);
+                        ps2.executeUpdate();
+                    }
+                }
+                if (autoCommit) {
+                    conn.commit();
+                }
+            } catch (SQLException e) {
+                if (autoCommit) {
+                    try {
+                        conn.rollback();
+                    } catch (SQLException ignored) {
+                        // the original exception is more useful
+                    }
+                }
+                throw e;
+            } finally {
+                if (autoCommit) {
+                    try {
+                        conn.setAutoCommit(true);
+                    } catch (SQLException ignored) {
+                        // connection is returned to the pool; Hikari resets the state
+                    }
                 }
             }
         }
     }
 
     public void migrate(DatabaseType from, DatabaseType to, Consumer<Boolean> callback) {
+        migrate(from, to, 1, 6, callback);
+    }
+
+    public void migrate(DatabaseType from, DatabaseType to, int targetChestId, int targetRows, Consumer<Boolean> callback) {
+        if (to == DatabaseType.VANILLA) {
+            callback.accept(false);
+            return;
+        }
+
+        if (from == DatabaseType.VANILLA) {
+            migrateFromVanilla(to, targetChestId, targetRows, callback);
+            return;
+        }
+
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             Connection srcConn = null;
             Connection destConn = null;
@@ -401,6 +480,119 @@ public class DatabaseManager {
                 Bukkit.getScheduler().runTask(plugin, () -> callback.accept(result));
             }
         });
+    }
+
+    private void migrateFromVanilla(DatabaseType to, int targetChestId, int targetRows, Consumer<Boolean> callback) {
+        File worldFolder = Bukkit.getWorlds().isEmpty() ? null : Bukkit.getWorlds().get(0).getWorldFolder();
+        int rows = Math.max(3, Math.min(6, targetRows));
+        int allocSlots = rows * 9;
+
+        // Snapshot online players' vanilla enderchests on the main thread
+        Map<UUID, ItemStack[]> onlineChests = new HashMap<>();
+        Map<UUID, String> onlineNames = new HashMap<>();
+        for (org.bukkit.entity.Player online : Bukkit.getOnlinePlayers()) {
+            ItemStack[] raw = online.getEnderChest().getContents();
+            ItemStack[] padded = new ItemStack[allocSlots];
+            boolean hasAny = false;
+            for (int i = 0; i < allocSlots; i++) {
+                if (i < raw.length && raw[i] != null && raw[i].getType() != Material.AIR) {
+                    padded[i] = raw[i].clone();
+                    hasAny = true;
+                } else {
+                    padded[i] = new ItemStack(Material.AIR);
+                }
+            }
+            if (hasAny) {
+                onlineChests.put(online.getUniqueId(), padded);
+            }
+            onlineNames.put(online.getUniqueId(), online.getName());
+        }
+
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            Connection destConn = null;
+            boolean success = false;
+            try {
+                Map<UUID, ItemStack[]> allChests = VanillaEnderChestReader.readAllFromWorld(worldFolder, allocSlots, plugin.getLogger());
+                allChests.putAll(onlineChests);
+
+                destConn = (to == currentType && isFunctional())
+                        ? getConnection()
+                        : createDirectConnection(to, getDatabaseFile(), mysqlHost, mysqlPort, mysqlDb, mysqlUser, mysqlPassword);
+                initTables(destConn);
+
+                String insertChests = buildInsertChestSql(to);
+                String insertPlayers = buildInsertPlayerSql(to);
+
+                try (PreparedStatement psChest = destConn.prepareStatement(insertChests);
+                     PreparedStatement psPlayer = destConn.prepareStatement(insertPlayers)) {
+                    for (Map.Entry<UUID, ItemStack[]> entry : allChests.entrySet()) {
+                        UUID uuid = entry.getKey();
+                        String serialized = ItemStackSerializer.serialize(entry.getValue());
+                        psChest.setString(1, uuid.toString());
+                        psChest.setInt(2, targetChestId);
+                        psChest.setInt(3, rows);
+                        psChest.setString(4, serialized);
+                        psChest.executeUpdate();
+
+                        String name = onlineNames.get(uuid);
+                        if (name == null) {
+                            name = Bukkit.getOfflinePlayer(uuid).getName();
+                        }
+                        if (name != null && !name.isEmpty()) {
+                            psPlayer.setString(1, uuid.toString());
+                            psPlayer.setString(2, name);
+                            psPlayer.executeUpdate();
+                        }
+                    }
+                }
+                success = true;
+            } catch (Exception e) {
+                plugin.getLogger().log(Level.SEVERE, "Migration error from VANILLA to " + to + ": " + e.getMessage(), e);
+                success = false;
+            } finally {
+                if (destConn != null) {
+                    try { destConn.close(); } catch (Exception ignored) {}
+                }
+                final boolean result = success;
+                Bukkit.getScheduler().runTask(plugin, () -> callback.accept(result));
+            }
+        });
+    }
+
+    private static String buildInsertChestSql(DatabaseType to) {
+        if (to == DatabaseType.H2) {
+            return "MERGE INTO enderchests (`UUID`, `CHEST_ID`, `ROWS`, `CONTENTS`) KEY (`UUID`, `CHEST_ID`) VALUES (?, ?, ?, ?)";
+        } else if (to == DatabaseType.SQLITE) {
+            return "INSERT INTO enderchests (`UUID`, `CHEST_ID`, `ROWS`, `CONTENTS`) VALUES (?, ?, ?, ?) ON CONFLICT(`UUID`, `CHEST_ID`) DO UPDATE SET `ROWS`=excluded.`ROWS`, `CONTENTS`=excluded.`CONTENTS`";
+        }
+        return "INSERT INTO enderchests (`UUID`, `CHEST_ID`, `ROWS`, `CONTENTS`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `ROWS`=VALUES(`ROWS`), `CONTENTS`=VALUES(`CONTENTS`)";
+    }
+
+    private static String buildInsertPlayerSql(DatabaseType to) {
+        if (to == DatabaseType.H2) {
+            return "MERGE INTO players (`UUID`, `NAME`) KEY (`UUID`) VALUES (?, ?)";
+        } else if (to == DatabaseType.SQLITE) {
+            return "INSERT INTO players (`UUID`, `NAME`) VALUES (?, ?) ON CONFLICT(`UUID`) DO UPDATE SET `NAME`=excluded.`NAME`";
+        }
+        return "INSERT INTO players (`UUID`, `NAME`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `NAME`=VALUES(`NAME`)";
+    }
+
+    public void clearPlayer(UUID uuid) throws Exception {
+        if (uuid == null) return;
+        String sql = "DELETE FROM enderchests WHERE `UUID`=?";
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, uuid.toString());
+            ps.executeUpdate();
+        }
+    }
+
+    public void clearAllPlayers() throws Exception {
+        String sql = "DELETE FROM enderchests";
+        try (Connection conn = getConnection();
+             Statement s = conn.createStatement()) {
+            s.executeUpdate(sql);
+        }
     }
 
     public void close() {
@@ -486,6 +678,15 @@ public class DatabaseManager {
         Map<UUID, Map<Integer, ItemStack[]>> result = new HashMap<>();
         if (uuids == null || uuids.isEmpty()) return result;
 
+        // Keep the parameter count of the IN (...) clause sane (SQLite/MySQL limits)
+        for (int start = 0; start < uuids.size(); start += MAX_BATCH_PARAMS) {
+            List<UUID> chunk = uuids.subList(start, Math.min(start + MAX_BATCH_PARAMS, uuids.size()));
+            loadChestsForBatchChunk(chunk, result);
+        }
+        return result;
+    }
+
+    private void loadChestsForBatchChunk(List<UUID> uuids, Map<UUID, Map<Integer, ItemStack[]>> result) throws Exception {
         String placeholders = String.join(",", Collections.nCopies(uuids.size(), "?"));
         String sql = "SELECT `UUID`, `CHEST_ID`, `CONTENTS` FROM enderchests WHERE `UUID` IN (" + placeholders + ")";
         try (Connection conn = getConnection();
@@ -505,7 +706,6 @@ public class DatabaseManager {
                 }
             }
         }
-        return result;
     }
 
     public DatabaseType getCurrentType() {

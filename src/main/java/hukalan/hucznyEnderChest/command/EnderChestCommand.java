@@ -4,8 +4,9 @@ import hukalan.hucznyEnderChest.Main;
 import hukalan.hucznyEnderChest.config.ConfigManager;
 import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
+import hukalan.hucznyEnderChest.util.PlayerResolver;
 import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
+import org.bukkit.GameMode;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -18,7 +19,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 public class EnderChestCommand implements CommandExecutor, TabCompleter {
 
@@ -42,6 +42,22 @@ public class EnderChestCommand implements CommandExecutor, TabCompleter {
         if (args.length == 0) {
             if (!player.hasPermission("hucznyenderchest.command")) {
                 ChatUtil.sendMessage(player, configManager.getMsgCantUseFastCommand());
+                return true;
+            }
+            if (!canOpenDirectly(player)) {
+                return true;
+            }
+            menuManager.openSelector(player, player.getUniqueId(), player.getName(), 0);
+            return true;
+        }
+
+        // Opening your own enderchest by name must not require the "others" permission
+        if (args.length == 1 && args[0].equalsIgnoreCase(player.getName())) {
+            if (!player.hasPermission("hucznyenderchest.command") && !player.hasPermission("hucznyenderchest.others")) {
+                ChatUtil.sendMessage(player, configManager.getMsgCantUseFastCommand());
+                return true;
+            }
+            if (!canOpenDirectly(player)) {
                 return true;
             }
             menuManager.openSelector(player, player.getUniqueId(), player.getName(), 0);
@@ -74,33 +90,24 @@ public class EnderChestCommand implements CommandExecutor, TabCompleter {
                 ChatUtil.sendMessage(player, configManager.getMsgCantSeeExempt());
                 return true;
             }
+            if (!canOpenDirectly(player)) {
+                return true;
+            }
             menuManager.openSelector(player, onlineTarget.getUniqueId(), onlineTarget.getName(), 0, unlockMode);
+            return true;
+        }
+
+        if (!canOpenDirectly(player)) {
             return true;
         }
 
         // Offline player lookup and permission resolution run asynchronously to never block the main thread
         final boolean finalUnlockMode = unlockMode;
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-            UUID targetUuid = null;
-            String resolvedName = targetName;
+            PlayerResolver.ResolvedPlayer resolved =
+                    PlayerResolver.resolve(targetName, plugin.getDatabaseManager());
 
-            @SuppressWarnings("deprecation")
-            OfflinePlayer offline = Bukkit.getOfflinePlayer(targetName);
-            if (offline.hasPlayedBefore() || offline.isOnline()) {
-                targetUuid = offline.getUniqueId();
-                if (offline.getName() != null) {
-                    resolvedName = offline.getName();
-                }
-            } else {
-                UUID dbUuid = plugin.getDatabaseManager().getPlayerUuid(targetName);
-                if (dbUuid != null) {
-                    targetUuid = dbUuid;
-                } else if (plugin.getDatabaseManager().hasPlayerData(offline.getUniqueId())) {
-                    targetUuid = offline.getUniqueId();
-                }
-            }
-
-            if (targetUuid == null) {
+            if (resolved == null) {
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     if (player.isOnline()) {
                         ChatUtil.sendMessage(player, configManager.getMsgUnknownPlayer());
@@ -109,21 +116,27 @@ public class EnderChestCommand implements CommandExecutor, TabCompleter {
                 return;
             }
 
-            Map<String, Boolean> resolvedPerms = menuManager.resolveAllTargetPermissions(targetUuid);
+            Map<String, Boolean> resolvedPerms = menuManager.resolveAllTargetPermissions(resolved.uuid());
             boolean isExempt = resolvedPerms.getOrDefault(MenuManager.PERM_SEE_EXEMPT, false);
 
-            final UUID finalUuid = targetUuid;
-            final String finalName = resolvedName;
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (!player.isOnline()) return;
                 if (isExempt) {
                     ChatUtil.sendMessage(player, configManager.getMsgCantSeeExempt());
                     return;
                 }
-                menuManager.openSelector(player, finalUuid, finalName, 0, finalUnlockMode, resolvedPerms, false);
+                menuManager.openSelector(player, resolved.uuid(), resolved.name(), 0, finalUnlockMode, resolvedPerms, false);
             });
         });
         return true;
+    }
+
+    private boolean canOpenDirectly(Player player) {
+        if (configManager.isDisableCreative() && player.getGameMode() == GameMode.CREATIVE) {
+            ChatUtil.sendMessage(player, configManager.getMsgProtectDisableCreative());
+            return false;
+        }
+        return menuManager.checkAndSetOpenCooldown(player);
     }
 
     @Override

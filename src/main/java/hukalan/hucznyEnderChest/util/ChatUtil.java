@@ -19,8 +19,29 @@ public class ChatUtil {
     private static final Pattern HEX_PATTERN = Pattern.compile("&#([A-Fa-f0-9]{6})");
     private static final Pattern LINK_PATTERN = Pattern.compile("\\[([^\\]]+)]\\((https?://[^)\\s]+)\\)");
 
+    /** Bounded cache: GUI titles/lores are translated on every menu open. */
+    private static final int COLOR_CACHE_LIMIT = 2048;
+    private static final int COLOR_CACHE_MAX_LENGTH = 256;
+    private static final java.util.Map<String, String> COLOR_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
     public static String color(String text) {
         if (text == null) return "";
+        if (text.length() <= COLOR_CACHE_MAX_LENGTH) {
+            String cached = COLOR_CACHE.get(text);
+            if (cached != null) {
+                return cached;
+            }
+            String translated = translateColors(text);
+            if (COLOR_CACHE.size() >= COLOR_CACHE_LIMIT) {
+                COLOR_CACHE.clear();
+            }
+            COLOR_CACHE.put(text, translated);
+            return translated;
+        }
+        return translateColors(text);
+    }
+
+    private static String translateColors(String text) {
         Matcher matcher = HEX_PATTERN.matcher(text);
         StringBuilder buffer = new StringBuilder();
         while (matcher.find()) {
@@ -29,6 +50,13 @@ public class ChatUtil {
         }
         matcher.appendTail(buffer);
         return ChatColor.translateAlternateColorCodes('&', buffer.toString());
+    }
+
+    /**
+     * Clears the colour cache (used after {@code /aec reload}).
+     */
+    public static void clearCache() {
+        COLOR_CACHE.clear();
     }
 
     public static void sendMessage(CommandSender sender, String message) {

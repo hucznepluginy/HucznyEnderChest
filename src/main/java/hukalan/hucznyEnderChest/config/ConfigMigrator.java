@@ -16,12 +16,19 @@ import java.util.regex.Pattern;
  * Handles automatic migration of config.yml when the plugin version changes.
  *
  * Logic:
- *  - No "version" key (v1.0/v1.1 -> "unknown") or version < 1.3:
+ *  - No "version" key (v1.0/v1.1 -> "unknown") or version older than {@link #TARGET_VERSION}:
  *    -> back up current config/database/sounds/lang files into backups/<old>/
- *    -> apply missing v1.2 keys (update-checker) if absent
+ *    -> apply missing v1.2 keys (settings.update-checker)
  *    -> apply missing v1.3 keys (pages.selector.enabled, pages.enderchests.actions.search)
  *       without modifying existing chest layouts (pages.enderchests.<id>)
- *    -> update version header to 1.3
+ *    -> apply missing v1.4 keys (protect.open-cooldown/disable-*,
+ *       settings.command-priority, settings.metrics)
+ *    -> update the version header to {@link #TARGET_VERSION}
+ *  - Every start (also when config.yml is already up to date) the standalone files are checked:
+ *    -> sounds.yml gets the v1.4 "volume" / "pitch" playback modifiers when missing
+ *
+ * The key injection helpers are pure string operations (no file access) so they can be unit
+ * tested without a running server.
  */
 public class ConfigMigrator {
 
@@ -50,7 +57,9 @@ public class ConfigMigrator {
 
         String detectedVersion = detectVersion(content);
         if (detectedVersion != null && compareVersions(detectedVersion, TARGET_VERSION) >= 0) {
-            return; // already up to date
+            // config.yml is up to date, but a hand edited sounds.yml may still miss the v1.4 keys
+            migrateSoundsFile(dataFolder);
+            return;
         }
 
         String oldLabel = detectedVersion == null ? "unknown" : detectedVersion;
@@ -64,6 +73,9 @@ public class ConfigMigrator {
         backupFileIfExists(new File(dataFolder, "sounds.yml"), new File(backupSlot, "sounds.yml"));
         backupFileIfExists(new File(dataFolder, "lang/en.yml"), new File(backupSlot, "lang/en.yml"));
         backupFileIfExists(new File(dataFolder, "lang/pl.yml"), new File(backupSlot, "lang/pl.yml"));
+
+        // Standalone file migration (after the backup, so backups/<old>/ holds the original file)
+        migrateSoundsFile(dataFolder);
 
         boolean changed = false;
 
@@ -125,6 +137,13 @@ public class ConfigMigrator {
             changed = true;
         }
 
+        // 7. v1.4: settings.metrics (bStats opt-out)
+        String afterMetrics = injectSettingsMetricsIfMissing(content);
+        if (!afterMetrics.equals(content)) {
+            content = afterMetrics;
+            changed = true;
+        }
+
         if (changed) {
             try {
                 Files.write(configFile.toPath(), content.getBytes(StandardCharsets.UTF_8),
@@ -137,7 +156,7 @@ public class ConfigMigrator {
         }
     }
 
-    private String injectSelectorEnabledIfMissing(String content) {
+    static String injectSelectorEnabledIfMissing(String content) {
         Matcher selectorMatcher = Pattern.compile("(?m)^  selector:\\s*(?:#.*)?$").matcher(content);
         if (!selectorMatcher.find()) return content;
 
@@ -162,7 +181,7 @@ public class ConfigMigrator {
         return content.substring(0, sectionStart) + enabledBlock + content.substring(sectionStart);
     }
 
-    private String injectChestSearchActionIfMissing(String content) {
+    static String injectChestSearchActionIfMissing(String content) {
         Matcher enderchestsMatcher = Pattern.compile("(?m)^  enderchests:\\s*(?:#.*)?$").matcher(content);
         if (!enderchestsMatcher.find()) return content;
 
@@ -201,7 +220,7 @@ public class ConfigMigrator {
         return prefix + searchBlock + content.substring(actionsEnd);
     }
 
-    private String injectProtectV14IfMissing(String content) {
+    static String injectProtectV14IfMissing(String content) {
         Matcher protectMatcher = Pattern.compile("(?m)^protect:\\s*(?:#.*)?$").matcher(content);
         if (!protectMatcher.find()) return content;
 
@@ -241,7 +260,7 @@ public class ConfigMigrator {
         return content.substring(0, insertAt) + add + content.substring(insertAt);
     }
 
-    private String injectCommandPriorityIfMissing(String content) {
+    static String injectCommandPriorityIfMissing(String content) {
         Matcher settingsMatcher = Pattern.compile("(?m)^settings:\\s*(?:#.*)?$").matcher(content);
         if (!settingsMatcher.find()) return content;
 
@@ -261,6 +280,75 @@ public class ConfigMigrator {
         Matcher listenMatcher = Pattern.compile("(?m)^  listen-to-block:.*$").matcher(settingsBody);
         int insertAt = listenMatcher.find() ? sectionStart + listenMatcher.end() : sectionStart;
         return content.substring(0, insertAt) + block + content.substring(insertAt);
+    }
+
+    /**
+     * v1.4: adds {@code settings.metrics} (bStats opt-out) to configs created before the key
+     * existed. Inserted right after {@code settings.lang} to mirror the shipped layout.
+     */
+    static String injectSettingsMetricsIfMissing(String content) {
+        Matcher settingsMatcher = Pattern.compile("(?m)^settings:\\s*(?:#.*)?$").matcher(content);
+        if (!settingsMatcher.find()) return content;
+
+        int sectionStart = settingsMatcher.end();
+        Matcher nextTop = Pattern.compile("(?m)^[a-zA-Z0-9_-]+:").matcher(content);
+        int sectionEnd = nextTop.find(sectionStart) ? nextTop.start() : content.length();
+        String settingsBody = content.substring(sectionStart, sectionEnd);
+
+        if (Pattern.compile("(?m)^  metrics:").matcher(settingsBody).find()) {
+            return content;
+        }
+
+        String block =
+                "\n  # Should the plugin send anonymous usage statistics to bStats? (https://bstats.org/plugin/bukkit/HucznyEnderChest/35737)" +
+                "\n  metrics: true";
+
+        Matcher langMatcher = Pattern.compile("(?m)^  lang:.*$").matcher(settingsBody);
+        int insertAt = langMatcher.find() ? sectionStart + langMatcher.end() : sectionStart;
+        return content.substring(0, insertAt) + block + content.substring(insertAt);
+    }
+
+    /**
+     * v1.4: makes sure an existing {@code sounds.yml} contains the global {@code volume} and
+     * {@code pitch} playback modifiers (older files only stored the sound names).
+     */
+    private void migrateSoundsFile(File dataFolder) {
+        File soundsFile = new File(dataFolder, "sounds.yml");
+        if (!soundsFile.exists()) return;
+
+        String content;
+        try {
+            content = new String(Files.readAllBytes(soundsFile.toPath()), StandardCharsets.UTF_8)
+                    .replace("\r\n", "\n");
+        } catch (IOException e) {
+            log.severe("[ConfigMigrator] Cannot read sounds.yml: " + e.getMessage());
+            return;
+        }
+
+        String migrated = addSoundsPlaybackModifiers(content);
+        if (migrated.equals(content)) return;
+
+        try {
+            Files.write(soundsFile.toPath(), migrated.getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+            log.info("Migrated sounds.yml (added the 1.4 volume/pitch playback modifiers)");
+        } catch (IOException e) {
+            log.severe("[ConfigMigrator] Failed to save migrated sounds.yml: " + e.getMessage());
+        }
+    }
+
+    static String addSoundsPlaybackModifiers(String content) {
+        boolean hasVolume = Pattern.compile("(?m)^volume:").matcher(content).find();
+        boolean hasPitch = Pattern.compile("(?m)^pitch:").matcher(content).find();
+        if (hasVolume && hasPitch) return content;
+
+        StringBuilder prefix = new StringBuilder();
+        if (!content.contains("Global playback modifiers")) {
+            prefix.append("# Global playback modifiers (1.0 = default). Values <= 0 fall back to 1.0\n");
+        }
+        if (!hasVolume) prefix.append("volume: 1.0\n");
+        if (!hasPitch) prefix.append("pitch: 1.0\n");
+        return prefix + content;
     }
 
     /** Reads the "version: X.Y" line from raw YAML text. Returns null if absent. */

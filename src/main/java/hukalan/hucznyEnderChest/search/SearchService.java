@@ -66,8 +66,7 @@ public class SearchService {
             if (!hasAccess) continue;
 
             allowedChestIds.add(chestId);
-            String key = targetUuid.toString() + ":" + chestId;
-            Inventory activeInv = menuManager.getActiveInventories().get(key);
+            Inventory activeInv = menuManager.getActiveInventory(targetUuid, chestId);
             if (activeInv != null && activeInv.getHolder() instanceof EnderChestHolder holder) {
                 liveChests.put(chestId, EnderChestHolder.snapshotContents(holder, activeInv));
             }
