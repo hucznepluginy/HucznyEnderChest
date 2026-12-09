@@ -9,6 +9,7 @@ import hukalan.hucznyEnderChest.gui.SelectorHolder;
 import hukalan.hucznyEnderChest.search.SignSearchManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
 import hukalan.hucznyEnderChest.util.CooldownMap;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -444,11 +445,12 @@ public class EnderChestListener implements Listener {
         Player player = e.getPlayer();
         if (menuManager.hasOpenMenu(player.getUniqueId())) {
             e.setCancelled(true);
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            // Chat events are async - hop to the player's thread (Folia: their region)
+            SchedulerUtil.runForEntity(plugin, player, () -> {
                 if (player.isOnline()) {
                     ChatUtil.sendMessage(player, configManager.getMsgProtectDisableChat());
                 }
-            });
+            }, null);
         }
     }
 
@@ -512,13 +514,13 @@ public class EnderChestListener implements Listener {
         if (!configManager.isDisableCreative() || e.getNewGameMode() != GameMode.CREATIVE) return;
         Player player = e.getPlayer();
         if (menuManager.hasOpenMenu(player.getUniqueId())) {
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runForEntity(plugin, player, () -> {
                 if (player.isOnline() && player.getGameMode() == GameMode.CREATIVE
                         && menuManager.hasOpenMenu(player.getUniqueId())) {
                     player.closeInventory();
                     ChatUtil.sendMessage(player, configManager.getMsgProtectDisableCreative());
                 }
-            });
+            }, null);
         }
     }
 }

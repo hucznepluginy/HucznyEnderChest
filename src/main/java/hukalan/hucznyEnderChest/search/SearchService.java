@@ -6,6 +6,8 @@ import hukalan.hucznyEnderChest.database.DatabaseManager;
 import hukalan.hucznyEnderChest.gui.EnderChestHolder;
 import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
+import hukalan.hucznyEnderChest.util.SchedulerHandle;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.boss.BarColor;
@@ -16,7 +18,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitTask;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -87,15 +88,15 @@ public class SearchService {
                     }
                 }
             } catch (Exception e) {
-                Bukkit.getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runForEntity(plugin, searcher, () -> {
                     if (searcher.isOnline()) {
                         ChatUtil.sendMessage(searcher, configManager.getMsgDatabaseNotLoaded());
                     }
-                });
+                }, null);
                 return;
             }
 
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runForEntity(plugin, searcher, () -> {
                 if (!searcher.isOnline()) return;
                 if (matches.isEmpty()) {
                     ChatUtil.sendMessage(searcher, configManager.getMsgSearchPlayerNotFound());
@@ -108,13 +109,13 @@ public class SearchService {
                     ChatUtil.sendMessage(searcher, ItemMatcher.applyMatchPlaceholders(rowTemplate, match));
                 }
                 ChatUtil.sendMessage(searcher, configManager.getMsgSearchPlayerSuccessFooter());
-            });
+            }, null);
         };
 
         if (pendingForPlayer == null || pendingForPlayer.isDone()) {
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, asyncTask);
+            SchedulerUtil.runAsync(plugin, asyncTask);
         } else {
-            pendingForPlayer.whenComplete((v, err) -> Bukkit.getScheduler().runTaskAsynchronously(plugin, asyncTask));
+            pendingForPlayer.whenComplete((v, err) -> SchedulerUtil.runAsync(plugin, asyncTask));
         }
     }
 
@@ -150,12 +151,14 @@ public class SearchService {
         final AtomicInteger totalCount = new AtomicInteger(0);
 
         final BossBar[] bossBarHolder = new BossBar[1];
-        final BukkitTask[] bossBarTask = new BukkitTask[1];
+        final SchedulerHandle[] bossBarTask = new SchedulerHandle[1];
 
         if (sender instanceof Player adminPlayer) {
             BarColor color = parseBarColor(configManager.getSearchBossBarColor());
             BarStyle style = parseBarStyle(configManager.getSearchBossBarType());
-            bossBarTask[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            // Entity timer: boss bars belong to the player, so they must be updated from the
+            // region that owns that player.
+            bossBarTask[0] = SchedulerUtil.runForEntityTimer(plugin, adminPlayer, () -> {
                 if (finished.get() || !adminPlayer.isOnline() || !plugin.isEnabled()) {
                     cleanupBossBar(bossBarHolder[0], bossBarTask[0]);
                     return;
@@ -167,10 +170,10 @@ public class SearchService {
                     bossBarHolder[0].addPlayer(adminPlayer);
                 }
                 updateBossBar(bossBarHolder[0], done, total, startMs);
-            }, 5L, 2L); // Only appears if search takes >250ms, then updates every 100ms
+            }, null, 5L, 2L); // Only appears if search takes >250ms, then updates every 100ms
         }
 
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        SchedulerUtil.runAsync(plugin, () -> {
             List<PlayerSearchResult> allResults = new ArrayList<>();
             boolean dbError = false;
 
@@ -224,7 +227,7 @@ public class SearchService {
             }
 
             final boolean hadError = dbError;
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runForSender(sender, plugin, () -> {
                 cleanupBossBar(bossBarHolder[0], bossBarTask[0]);
 
                 if (sender instanceof Player p && !p.isOnline()) return;
@@ -299,7 +302,7 @@ public class SearchService {
         bar.setTitle(ChatUtil.color(title));
     }
 
-    private static void cleanupBossBar(BossBar bar, BukkitTask task) {
+    private static void cleanupBossBar(BossBar bar, SchedulerHandle task) {
         if (task != null) {
             try { task.cancel(); } catch (Exception ignored) {}
         }

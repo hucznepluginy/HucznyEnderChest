@@ -107,6 +107,7 @@ public class ConfigManager {
     private String msgProtectDisableWalking;
     private String msgProtectDisableCreative;
     private String msgMigrationTypeOnlyFrom;
+    private String msgMigrationNothingToMigrate;
     private String msgClearSuccess;
     private String msgClearSuccessAll;
     private String msgClearFailed;
@@ -294,6 +295,8 @@ public class ConfigManager {
 
         this.msgMigrationUnknown = lang.getString("messages.migration.known-errors.unknow", "§8» §7The database format you typed §f{arg} §7has not been found!");
         this.msgMigrationTypeOnlyFrom = lang.getString("messages.migration.known-errors.type-only-from", "§8» §7This database type can only be used as §fsource §7of data, not the §fdestination§7.");
+        this.msgMigrationNothingToMigrate = lang.getString("messages.migration.nothing-to-migrate",
+                "§8» §7Nothing to migrate: the §c%previous% §7source has no enderchest data, so §a%new% §7was left unchanged.");
 
         // v1.4: protect & clear messages
         this.msgProtectCooldown = lang.getString("messages.protect.cooldown", "§8» §7Wait a bit before opening that enderchest again!");
@@ -642,6 +645,11 @@ public class ConfigManager {
 
     public String getMsgMigrationTypeOnlyFrom() {
         return msgMigrationTypeOnlyFrom;
+    }
+
+    /** Shown when a migration ran successfully but the source contained no enderchest data. */
+    public String getMsgMigrationNothingToMigrate() {
+        return msgMigrationNothingToMigrate;
     }
 
     public String getMsgClearSuccess() {

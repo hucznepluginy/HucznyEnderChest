@@ -3,13 +3,14 @@ package hukalan.hucznyEnderChest.database;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import hukalan.hucznyEnderChest.util.ItemStackSerializer;
+import hukalan.hucznyEnderChest.util.SchedulerHandle;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.InputStream;
@@ -28,7 +29,7 @@ public class DatabaseManager {
     private DatabaseType currentType;
     private volatile HikariDataSource dataSource;
     private volatile boolean functional = false;
-    private BukkitTask reconnectTask;
+    private SchedulerHandle reconnectTask;
 
     private String dbFileName;
     private String mysqlHost;
@@ -125,7 +126,7 @@ public class DatabaseManager {
             reconnectTask.cancel();
         }
 
-        reconnectTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
+        reconnectTask = SchedulerUtil.runAsyncTimer(plugin, () -> {
             if (functional && dataSource != null && !dataSource.isClosed()) {
                 return;
             }
@@ -394,13 +395,19 @@ public class DatabaseManager {
         }
     }
 
-    public void migrate(DatabaseType from, DatabaseType to, Consumer<Boolean> callback) {
+    public void migrate(DatabaseType from, DatabaseType to, Consumer<MigrationResult> callback) {
         migrate(from, to, 1, 6, callback);
     }
 
-    public void migrate(DatabaseType from, DatabaseType to, int targetChestId, int targetRows, Consumer<Boolean> callback) {
+    public void migrate(DatabaseType from, DatabaseType to, int targetChestId, int targetRows, Consumer<MigrationResult> callback) {
         if (to == DatabaseType.VANILLA) {
-            callback.accept(false);
+            callback.accept(MigrationResult.failure());
+            return;
+        }
+
+        if (from == to) {
+            // Migrating a database onto itself would delete the rows it is about to read
+            callback.accept(MigrationResult.failure());
             return;
         }
 
@@ -409,10 +416,15 @@ public class DatabaseManager {
             return;
         }
 
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        SchedulerUtil.runAsync(plugin, () -> {
             Connection srcConn = null;
             Connection destConn = null;
             boolean success = false;
+            // A migration replaces data: the destination rows of every player found in the source
+            // are deleted before the source rows are written, so a second run can never keep stale
+            // slots or chest ids left over from an older chest layout.
+            Set<String> migratedPlayers = new HashSet<>();
+            int replacedRows = 0;
             try {
                 srcConn = (from == currentType && isFunctional())
                         ? getConnection()
@@ -423,45 +435,78 @@ public class DatabaseManager {
 
                 initTables(destConn);
 
-                String selectChests = "SELECT `UUID`, `CHEST_ID`, `ROWS`, `CONTENTS` FROM enderchests";
-                String insertChests;
-                if (to == DatabaseType.H2) {
-                    insertChests = "MERGE INTO enderchests (`UUID`, `CHEST_ID`, `ROWS`, `CONTENTS`) KEY (`UUID`, `CHEST_ID`) VALUES (?, ?, ?, ?)";
-                } else if (to == DatabaseType.SQLITE) {
-                    insertChests = "INSERT INTO enderchests (`UUID`, `CHEST_ID`, `ROWS`, `CONTENTS`) VALUES (?, ?, ?, ?) ON CONFLICT(`UUID`, `CHEST_ID`) DO UPDATE SET `ROWS`=excluded.`ROWS`, `CONTENTS`=excluded.`CONTENTS`";
-                } else {
-                    insertChests = "INSERT INTO enderchests (`UUID`, `CHEST_ID`, `ROWS`, `CONTENTS`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `ROWS`=VALUES(`ROWS`), `CONTENTS`=VALUES(`CONTENTS`)";
-                }
-
+                // Which players the source actually has? Read only the ids first, so the payload
+                // (CONTENTS can be large) is never buffered in memory during the migration.
+                Set<String> sourceUuids = new LinkedHashSet<>();
                 try (Statement s = srcConn.createStatement();
-                     ResultSet rs = s.executeQuery(selectChests);
-                     PreparedStatement ps = destConn.prepareStatement(insertChests)) {
+                     ResultSet rs = s.executeQuery("SELECT DISTINCT `UUID` FROM enderchests")) {
                     while (rs.next()) {
-                        ps.setString(1, rs.getString("UUID"));
-                        ps.setInt(2, rs.getInt("CHEST_ID"));
-                        ps.setInt(3, rs.getInt("ROWS"));
-                        ps.setString(4, rs.getString("CONTENTS"));
-                        ps.executeUpdate();
+                        String uuid = rs.getString(1);
+                        if (uuid != null && !uuid.isEmpty()) {
+                            sourceUuids.add(uuid);
+                        }
                     }
                 }
 
-                String selectPlayers = "SELECT `UUID`, `NAME` FROM players";
-                String insertPlayers;
-                if (to == DatabaseType.H2) {
-                    insertPlayers = "MERGE INTO players (`UUID`, `NAME`) KEY (`UUID`) VALUES (?, ?)";
-                } else if (to == DatabaseType.SQLITE) {
-                    insertPlayers = "INSERT INTO players (`UUID`, `NAME`) VALUES (?, ?) ON CONFLICT(`UUID`) DO UPDATE SET `NAME`=excluded.`NAME`";
-                } else {
-                    insertPlayers = "INSERT INTO players (`UUID`, `NAME`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `NAME`=VALUES(`NAME`)";
-                }
+                // An empty source leaves the destination untouched - deleting rows here would
+                // destroy data that nothing could restore
+                if (!sourceUuids.isEmpty()) {
+                    String selectChests = "SELECT `UUID`, `CHEST_ID`, `ROWS`, `CONTENTS` FROM enderchests";
+                    String insertChests = buildInsertChestSql(to);
+                    String insertPlayers = buildInsertPlayerSql(to);
 
-                try (Statement s = srcConn.createStatement();
-                     ResultSet rs = s.executeQuery(selectPlayers);
-                     PreparedStatement ps = destConn.prepareStatement(insertPlayers)) {
-                    while (rs.next()) {
-                        ps.setString(1, rs.getString("UUID"));
-                        ps.setString(2, rs.getString("NAME"));
-                        ps.executeUpdate();
+                    boolean autoCommit = destConn.getAutoCommit();
+                    if (autoCommit) {
+                        destConn.setAutoCommit(false);
+                    }
+                    try {
+                        // Old rows go away first, so the copy fully replaces the stored chests
+                        replacedRows = deleteChestsOf(destConn, sourceUuids);
+
+                        try (Statement s = srcConn.createStatement();
+                             ResultSet rs = s.executeQuery(selectChests);
+                             PreparedStatement ps = destConn.prepareStatement(insertChests)) {
+                            while (rs.next()) {
+                                String uuid = rs.getString("UUID");
+                                ps.setString(1, uuid);
+                                ps.setInt(2, rs.getInt("CHEST_ID"));
+                                ps.setInt(3, rs.getInt("ROWS"));
+                                ps.setString(4, rs.getString("CONTENTS"));
+                                ps.executeUpdate();
+                                migratedPlayers.add(uuid);
+                            }
+                        }
+
+                        try (Statement s = srcConn.createStatement();
+                             ResultSet rs = s.executeQuery("SELECT `UUID`, `NAME` FROM players");
+                             PreparedStatement ps = destConn.prepareStatement(insertPlayers)) {
+                            while (rs.next()) {
+                                ps.setString(1, rs.getString("UUID"));
+                                ps.setString(2, rs.getString("NAME"));
+                                ps.executeUpdate();
+                            }
+                        }
+
+                        if (autoCommit) {
+                            destConn.commit();
+                        }
+                    } catch (Exception e) {
+                        if (autoCommit) {
+                            try {
+                                destConn.rollback();
+                            } catch (SQLException ignored) {
+                                // the original exception is more useful
+                            }
+                        }
+                        throw e;
+                    } finally {
+                        if (autoCommit) {
+                            try {
+                                destConn.setAutoCommit(true);
+                            } catch (SQLException ignored) {
+                                // connection is closed/aborted - nothing else to do
+                            }
+                        }
                     }
                 }
 
@@ -476,13 +521,27 @@ public class DatabaseManager {
                 if (destConn != null) {
                     try { destConn.close(); } catch (Exception ignored) {}
                 }
-                final boolean result = success;
-                Bukkit.getScheduler().runTask(plugin, () -> callback.accept(result));
+                if (success) {
+                    if (migratedPlayers.isEmpty()) {
+                        plugin.getLogger().warning("Migration " + from + " -> " + to
+                                + " finished, but the source database contains no enderchest data - "
+                                + to + " was left unchanged.");
+                    } else {
+                        plugin.getLogger().info("Migration " + from + " -> " + to + " finished: "
+                                + migratedPlayers.size() + " player(s) copied, "
+                                + replacedRows + " old row(s) replaced (every chest of the copied players).");
+                    }
+                }
+                final MigrationResult result = success
+                        ? MigrationResult.migrated(migratedPlayers.size())
+                        : MigrationResult.failure();
+                // Callbacks touch command senders (chat), so they are dispatched on the global thread
+                SchedulerUtil.runGlobal(plugin, () -> callback.accept(result));
             }
         });
     }
 
-    private void migrateFromVanilla(DatabaseType to, int targetChestId, int targetRows, Consumer<Boolean> callback) {
+    private void migrateFromVanilla(DatabaseType to, int targetChestId, int targetRows, Consumer<MigrationResult> callback) {
         File worldFolder = Bukkit.getWorlds().isEmpty() ? null : Bukkit.getWorlds().get(0).getWorldFolder();
         int rows = Math.max(3, Math.min(6, targetRows));
         int allocSlots = rows * 9;
@@ -508,9 +567,11 @@ public class DatabaseManager {
             onlineNames.put(online.getUniqueId(), online.getName());
         }
 
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        SchedulerUtil.runAsync(plugin, () -> {
             Connection destConn = null;
             boolean success = false;
+            int migrated = 0;
+            int replacedRows = 0;
             try {
                 Map<UUID, ItemStack[]> allChests = VanillaEnderChestReader.readAllFromWorld(worldFolder, allocSlots, plugin.getLogger());
                 allChests.putAll(onlineChests);
@@ -523,25 +584,69 @@ public class DatabaseManager {
                 String insertChests = buildInsertChestSql(to);
                 String insertPlayers = buildInsertPlayerSql(to);
 
-                try (PreparedStatement psChest = destConn.prepareStatement(insertChests);
-                     PreparedStatement psPlayer = destConn.prepareStatement(insertPlayers)) {
-                    for (Map.Entry<UUID, ItemStack[]> entry : allChests.entrySet()) {
-                        UUID uuid = entry.getKey();
-                        String serialized = ItemStackSerializer.serialize(entry.getValue());
-                        psChest.setString(1, uuid.toString());
-                        psChest.setInt(2, targetChestId);
-                        psChest.setInt(3, rows);
-                        psChest.setString(4, serialized);
-                        psChest.executeUpdate();
+                // The vanilla world is the source of truth for the players it contains: every stored
+                // chest row of those players is removed first, so the migration really replaces
+                // their data instead of only overwriting the slots the vanilla chest fills. Without
+                // this a smaller vanilla chest would leave stale slots behind and a leftover plugin
+                // chest (#2, #3, ...) would keep items the vanilla data can never restore.
+                if (!allChests.isEmpty()) {
+                    List<String> uuids = new ArrayList<>(allChests.size());
+                    for (UUID uuid : allChests.keySet()) {
+                        uuids.add(uuid.toString());
+                    }
 
-                        String name = onlineNames.get(uuid);
-                        if (name == null) {
-                            name = Bukkit.getOfflinePlayer(uuid).getName();
+                    boolean autoCommit = destConn.getAutoCommit();
+                    if (autoCommit) {
+                        destConn.setAutoCommit(false);
+                    }
+                    try {
+                        // Every chest of a copied player goes away, not only the target chest id,
+                        // so no row from an earlier layout can survive the migration
+                        replacedRows = deleteChestsOf(destConn, uuids);
+
+                        try (PreparedStatement psChest = destConn.prepareStatement(insertChests);
+                             PreparedStatement psPlayer = destConn.prepareStatement(insertPlayers)) {
+                            for (Map.Entry<UUID, ItemStack[]> entry : allChests.entrySet()) {
+                                UUID uuid = entry.getKey();
+                                String serialized = ItemStackSerializer.serialize(entry.getValue());
+                                psChest.setString(1, uuid.toString());
+                                psChest.setInt(2, targetChestId);
+                                psChest.setInt(3, rows);
+                                psChest.setString(4, serialized);
+                                psChest.executeUpdate();
+                                migrated++;
+
+                                String name = onlineNames.get(uuid);
+                                if (name == null) {
+                                    name = Bukkit.getOfflinePlayer(uuid).getName();
+                                }
+                                if (name != null && !name.isEmpty()) {
+                                    psPlayer.setString(1, uuid.toString());
+                                    psPlayer.setString(2, name);
+                                    psPlayer.executeUpdate();
+                                }
+                            }
                         }
-                        if (name != null && !name.isEmpty()) {
-                            psPlayer.setString(1, uuid.toString());
-                            psPlayer.setString(2, name);
-                            psPlayer.executeUpdate();
+
+                        if (autoCommit) {
+                            destConn.commit();
+                        }
+                    } catch (Exception e) {
+                        if (autoCommit) {
+                            try {
+                                destConn.rollback();
+                            } catch (SQLException ignored) {
+                                // the original exception is more useful
+                            }
+                        }
+                        throw e;
+                    } finally {
+                        if (autoCommit) {
+                            try {
+                                destConn.setAutoCommit(true);
+                            } catch (SQLException ignored) {
+                                // connection is closed/aborted - nothing else to do
+                            }
                         }
                     }
                 }
@@ -553,13 +658,34 @@ public class DatabaseManager {
                 if (destConn != null) {
                     try { destConn.close(); } catch (Exception ignored) {}
                 }
-                final boolean result = success;
-                Bukkit.getScheduler().runTask(plugin, () -> callback.accept(result));
+                if (success) {
+                    if (migrated == 0) {
+                        plugin.getLogger().warning("Migration VANILLA -> " + to + " finished, but no enderchest items"
+                                + " were found (playerdata contains no EnderItems and no online player has any),"
+                                + " so " + to + " was left unchanged.");
+                    } else {
+                        plugin.getLogger().info("Migration VANILLA -> " + to + " finished: " + migrated
+                                + " player(s) copied into enderchest #" + targetChestId + ", "
+                                + replacedRows + " old row(s) replaced (every chest of the copied players).");
+                    }
+                }
+                final MigrationResult result = success
+                        ? MigrationResult.migrated(migrated)
+                        : MigrationResult.failure();
+                // Callbacks touch command senders (chat), so they are dispatched on the global thread
+                SchedulerUtil.runGlobal(plugin, () -> callback.accept(result));
             }
         });
     }
 
-    private static String buildInsertChestSql(DatabaseType to) {
+    /**
+     * Builds the dialect specific upsert used to write an enderchest row, so a migration can be
+     * re-run at any time without creating duplicate rows.
+     *
+     * @param to destination database whose syntax is used
+     * @return the insert/merge statement for the {@code enderchests} table
+     */
+    public static String buildInsertChestSql(DatabaseType to) {
         if (to == DatabaseType.H2) {
             return "MERGE INTO enderchests (`UUID`, `CHEST_ID`, `ROWS`, `CONTENTS`) KEY (`UUID`, `CHEST_ID`) VALUES (?, ?, ?, ?)";
         } else if (to == DatabaseType.SQLITE) {
@@ -568,13 +694,69 @@ public class DatabaseManager {
         return "INSERT INTO enderchests (`UUID`, `CHEST_ID`, `ROWS`, `CONTENTS`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `ROWS`=VALUES(`ROWS`), `CONTENTS`=VALUES(`CONTENTS`)";
     }
 
-    private static String buildInsertPlayerSql(DatabaseType to) {
+    /**
+     * Builds the dialect specific upsert used to write a player name.
+     *
+     * @param to destination database whose syntax is used
+     * @return the insert/merge statement for the {@code players} table
+     */
+    public static String buildInsertPlayerSql(DatabaseType to) {
         if (to == DatabaseType.H2) {
             return "MERGE INTO players (`UUID`, `NAME`) KEY (`UUID`) VALUES (?, ?)";
         } else if (to == DatabaseType.SQLITE) {
             return "INSERT INTO players (`UUID`, `NAME`) VALUES (?, ?) ON CONFLICT(`UUID`) DO UPDATE SET `NAME`=excluded.`NAME`";
         }
         return "INSERT INTO players (`UUID`, `NAME`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `NAME`=VALUES(`NAME`)";
+    }
+
+    /**
+     * Removes every enderchest row (all chest ids) of the given players from the destination database.
+     *
+     * <p>Always called inside the caller's transaction, so a failed migration rolls the delete back
+     * and the destination keeps its previous contents. Removing the rows first is what makes the
+     * migration a real replace - otherwise a chest that got smaller (or lost a chest id) would keep
+     * the old slots/rows around.</p>
+     *
+     * @param uuids players whose chests are removed
+     * @return how many rows were removed
+     */
+    public static int deleteChestsOf(Connection conn, Collection<String> uuids) throws SQLException {
+        if (uuids.isEmpty()) return 0;
+
+        int deleted = 0;
+        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM enderchests WHERE `UUID`=?")) {
+            int queued = 0;
+            for (String uuid : uuids) {
+                ps.setString(1, uuid);
+                ps.addBatch();
+                if (++queued >= MAX_BATCH_PARAMS) {
+                    deleted += sumUpdated(ps.executeBatch());
+                    queued = 0;
+                }
+            }
+            if (queued > 0) {
+                deleted += sumUpdated(ps.executeBatch());
+            }
+        }
+        return deleted;
+    }
+
+    /**
+     * Sums the row counts reported by {@link PreparedStatement#executeBatch()}, skipping the
+     * {@code SUCCESS_NO_INFO}/{@code EXECUTE_FAILED} markers, so a batched migration can report how
+     * many rows it really touched.
+     *
+     * @param counts result of {@link PreparedStatement#executeBatch()}
+     * @return number of affected rows
+     */
+    public static int sumUpdated(int[] counts) {
+        int total = 0;
+        for (int count : counts) {
+            if (count > 0) {
+                total += count;
+            }
+        }
+        return total;
     }
 
     public void clearPlayer(UUID uuid) throws Exception {

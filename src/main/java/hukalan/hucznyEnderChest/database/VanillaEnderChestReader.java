@@ -36,10 +36,19 @@ public final class VanillaEnderChestReader {
         if (worldFolder == null) return result;
 
         File playerDataDir = new File(worldFolder, "playerdata");
-        if (!playerDataDir.isDirectory()) return result;
+        if (!playerDataDir.isDirectory()) {
+            if (log != null) {
+                log.warning("[VanillaMigration] No playerdata folder at " + playerDataDir.getAbsolutePath());
+            }
+            return result;
+        }
 
         File[] files = playerDataDir.listFiles((dir, name) -> name.endsWith(".dat"));
         if (files == null) return result;
+        if (log != null) {
+            log.info("[VanillaMigration] Scanning " + files.length + " player data file(s) in "
+                    + playerDataDir.getAbsolutePath());
+        }
 
         int allocSize = Math.max(27, targetSlots);
         for (File datFile : files) {
@@ -62,6 +71,10 @@ public final class VanillaEnderChestReader {
                     log.warning("[VanillaMigration] Failed to read " + rawName + ": " + e.getMessage());
                 }
             }
+        }
+        if (log != null) {
+            log.info("[VanillaMigration] " + result.size() + " of " + files.length
+                    + " player(s) have items in their vanilla enderchest.");
         }
         return result;
     }

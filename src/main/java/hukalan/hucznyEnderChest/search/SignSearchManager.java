@@ -4,6 +4,8 @@ import hukalan.hucznyEnderChest.config.ConfigManager;
 import hukalan.hucznyEnderChest.gui.EnderChestHolder;
 import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
+import hukalan.hucznyEnderChest.util.SchedulerHandle;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
@@ -14,6 +16,7 @@ import org.bukkit.block.Sign;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.sign.Side;
 import org.bukkit.block.sign.SignSide;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -22,18 +25,26 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPhysicsEvent;
 import org.bukkit.event.block.SignChangeEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitTask;
 
+import java.io.File;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Opens a temporary client/server sign editor without ProtocolLib or NMS.
  * Uses a nearby air block within MC's 8-block reach limit and restores it
  * immediately once the player submits, closes, quits, or on plugin shutdown.
+ *
+ * <p>Every placed sign is also recorded in {@code pending-signs.yml}. A shutdown never runs the
+ * scheduled region task on Folia (the region is already halted), and a crash does not run
+ * {@code onDisable} at all - in both cases the leftover block is restored on the next startup.</p>
  */
 public class SignSearchManager implements Listener {
+
+    private static final String PENDING_FILE_NAME = "pending-signs.yml";
 
     private static final int[][] SEARCH_OFFSETS = {
             {0, 3, 0}, {0, -3, 0}, {0, 2, 0}, {0, -2, 0},
@@ -47,7 +58,11 @@ public class SignSearchManager implements Listener {
     private final MenuManager menuManager;
     private final SearchService searchService;
 
-    private final Map<UUID, SignSession> activeSessions = new HashMap<>();
+    // Accessed from the sign editor events (player regions) and the shutdown path (global)
+    private final Map<UUID, SignSession> activeSessions = new ConcurrentHashMap<>();
+    // Temporary blocks that are still a sign and have to be restored (mirrored in pending-signs.yml)
+    private final Map<String, PendingSignBlock> pendingBlocks = new ConcurrentHashMap<>();
+    private final Object pendingIoLock = new Object();
 
     public SignSearchManager(Plugin plugin, ConfigManager configManager, MenuManager menuManager, SearchService searchService) {
         this.plugin = plugin;
@@ -74,9 +89,14 @@ public class SignSearchManager implements Listener {
         BlockData originalData = block.getBlockData();
         List<String> promptLines = configManager.getMsgSearchPlayerSign();
 
+        // Record the block before touching it, so even a crash between here and the restore
+        // cannot leave an orphan sign behind.
+        rememberPendingBlock(signLoc, originalData);
+
         block.setType(Material.OAK_SIGN, false);
         if (!(block.getState() instanceof Sign sign)) {
             block.setBlockData(originalData, false);
+            forgetPendingBlock(signLoc);
             return;
         }
 
@@ -100,11 +120,13 @@ public class SignSearchManager implements Listener {
         );
         activeSessions.put(player.getUniqueId(), session);
 
-        // Safety timeout: clean up the temporary block after 60s if no packet arrives
-        session.timeoutTask = Bukkit.getScheduler().runTaskLater(plugin, () -> cleanupSession(player.getUniqueId()), 1200L);
+        // Safety timeout: clean up the temporary block after 60s if no packet arrives.
+        // Entity task: the cleanup touches a block next to the player, so it belongs to their region.
+        session.timeoutTask = SchedulerUtil.runForEntityLater(plugin, player,
+                () -> cleanupSession(player.getUniqueId()), null, 1200L);
 
         // Open 2 ticks later so the client receives block + sign text before the Sign Editor packet
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        SchedulerUtil.runForEntityLater(plugin, player, () -> {
             SignSession current = activeSessions.get(player.getUniqueId());
             if (current != session || !player.isOnline()) {
                 return;
@@ -118,7 +140,7 @@ public class SignSearchManager implements Listener {
             } else {
                 cleanupSession(player.getUniqueId());
             }
-        }, 2L);
+        }, null, 2L);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -175,6 +197,18 @@ public class SignSearchManager implements Listener {
         cleanupSession(e.getPlayer().getUniqueId());
     }
 
+    /**
+     * A world created by another plugin (Multiverse, ...) is loaded after this plugin, so leftover
+     * signs of that world are restored the moment it appears.
+     */
+    @EventHandler
+    public void onWorldLoad(WorldLoadEvent e) {
+        if (pendingBlocks.isEmpty()) return;
+        if (restorePendingSignsOf(e.getWorld()) > 0) {
+            persistPendingBlocks();
+        }
+    }
+
     public void cleanupAll() {
         for (UUID uuid : new ArrayList<>(activeSessions.keySet())) {
             cleanupSession(uuid);
@@ -188,12 +222,164 @@ public class SignSearchManager implements Listener {
         if (session.timeoutTask != null) {
             try { session.timeoutTask.cancel(); } catch (Exception ignored) {}
         }
-        try {
-            Block block = session.signLoc.getBlock();
-            if (block.getType() == Material.OAK_SIGN) {
-                block.setBlockData(session.originalData, false);
+        restoreSignBlock(session.signLoc, session.originalData);
+    }
+
+    /**
+     * Restores the temporary sign block on the region that owns it.
+     *
+     * <p>During shutdown the region scheduler refuses new tasks (the plugin is already disabled),
+     * so the restore falls back to the calling thread - at that point the server is stopping and
+     * the block data write is the last chance to keep the world clean. On Folia even that write can
+     * be rejected (the region is already halted); the block then stays registered in
+     * {@code pending-signs.yml} and is cleaned up on the next startup.</p>
+     */
+    private void restoreSignBlock(Location signLoc, BlockData originalData) {
+        Runnable restore = () -> {
+            boolean restored = false;
+            try {
+                Block block = signLoc.getBlock();
+                if (block.getType() == Material.OAK_SIGN) {
+                    block.setBlockData(originalData, false);
+                }
+                // Either restored now, or the temporary sign is already gone (broken or replaced)
+                restored = true;
+            } catch (Exception ignored) {
+                // Wrong thread or world already unloaded - keep the entry for the next startup
             }
-        } catch (Exception ignored) {}
+            if (restored) {
+                forgetPendingBlock(signLoc);
+            }
+        };
+        if (SchedulerUtil.isLocationThread(signLoc)) {
+            restore.run();
+        } else if (!SchedulerUtil.runAtLocation(plugin, signLoc, restore)) {
+            restore.run();
+        }
+    }
+
+    /**
+     * Restores temporary sign blocks that survived the previous session, because the shutdown path
+     * could not write to their region or the server died without running {@code onDisable} at all.
+     *
+     * <p>Called once from {@code onEnable}. Worlds managed by another plugin may still be missing at
+     * that point - such entries stay in {@code pending-signs.yml} and are restored as soon as
+     * {@link WorldLoadEvent} fires for their world.</p>
+     */
+    public void restorePendingSigns() {
+        if (loadPendingSigns() == 0) return;
+
+        int pending = 0;
+        for (World world : Bukkit.getWorlds()) {
+            pending += restorePendingSignsOf(world);
+        }
+
+        if (pending > 0) {
+            plugin.getLogger().info("Restoring " + pending
+                    + " temporary search sign block(s) left behind by the previous session.");
+        }
+
+        // Entries restored inline are already gone; the rest stays on disk until their region runs
+        persistPendingBlocks();
+    }
+
+    /** @return how many entries were read from {@code pending-signs.yml} */
+    private int loadPendingSigns() {
+        File file = pendingFile();
+        if (!file.isFile()) return 0;
+
+        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
+        int loaded = 0;
+        for (Map<?, ?> map : yaml.getMapList("signs")) {
+            PendingSignBlock entry = PendingSignBlock.fromMap(map);
+            if (entry == null) continue;
+            pendingBlocks.putIfAbsent(entry.key(), entry);
+            loaded++;
+        }
+        return loaded;
+    }
+
+    /** Schedules the restore of every pending block that lives in {@code world}. */
+    private int restorePendingSignsOf(World world) {
+        int pending = 0;
+        for (PendingSignBlock entry : new ArrayList<>(pendingBlocks.values())) {
+            if (!entry.world().equals(world.getName())) continue;
+
+            BlockData original;
+            try {
+                original = Bukkit.createBlockData(entry.data());
+            } catch (IllegalArgumentException e) {
+                // Unreadable block data (hand edited file) - such an entry can never be restored
+                pendingBlocks.remove(entry.key());
+                continue;
+            }
+
+            restoreSignBlock(new Location(world, entry.x(), entry.y(), entry.z()), original);
+            pending++;
+        }
+        return pending;
+    }
+
+    /** Registers a temporary block and makes the registration crash-safe. */
+    private void rememberPendingBlock(Location signLoc, BlockData originalData) {
+        World world = signLoc.getWorld();
+        if (world == null) return;
+
+        PendingSignBlock entry = new PendingSignBlock(world.getName(),
+                signLoc.getBlockX(), signLoc.getBlockY(), signLoc.getBlockZ(),
+                originalData.getAsString(true));
+        pendingBlocks.put(entry.key(), entry);
+        persistPendingBlocks();
+    }
+
+    /** Drops a block from the pending list once it no longer holds a temporary sign. */
+    private void forgetPendingBlock(Location signLoc) {
+        World world = signLoc.getWorld();
+        if (world == null) return;
+
+        String key = PendingSignBlock.key(world.getName(),
+                signLoc.getBlockX(), signLoc.getBlockY(), signLoc.getBlockZ());
+        if (pendingBlocks.remove(key) != null) {
+            persistPendingBlocks();
+        }
+    }
+
+    private File pendingFile() {
+        File dataFolder = plugin.getDataFolder();
+        if (!dataFolder.exists() && !dataFolder.mkdirs()) {
+            plugin.getLogger().warning("Could not create the plugin data folder for " + PENDING_FILE_NAME);
+        }
+        return new File(dataFolder, PENDING_FILE_NAME);
+    }
+
+    /**
+     * Writes the pending entries to disk (or removes the file when there are none). The list holds
+     * at most a couple of entries, so the write is cheap even when it happens on a region thread.
+     */
+    private void persistPendingBlocks() {
+        synchronized (pendingIoLock) {
+            File file = pendingFile();
+
+            if (pendingBlocks.isEmpty()) {
+                if (file.isFile() && !file.delete()) {
+                    plugin.getLogger().warning("Could not delete " + PENDING_FILE_NAME + " after restoring every sign.");
+                }
+                return;
+            }
+
+            YamlConfiguration yaml = new YamlConfiguration();
+            List<Map<String, Object>> entries = new ArrayList<>(pendingBlocks.size());
+            for (PendingSignBlock entry : pendingBlocks.values()) {
+                entries.add(entry.toMap());
+            }
+            yaml.set("signs", entries);
+
+            try {
+                yaml.save(file);
+            } catch (Exception e) {
+                plugin.getLogger().warning("Could not save " + PENDING_FILE_NAME + ": " + e.getMessage());
+            }
+        }
     }
 
     private static String extractSearchPhrase(String[] typedLines, List<String> promptLines) {
@@ -256,7 +442,7 @@ public class SignSearchManager implements Listener {
         final boolean unlockMode;
         final Map<String, Boolean> cachedPermissions;
         final List<String> promptLines;
-        BukkitTask timeoutTask;
+        SchedulerHandle timeoutTask;
 
         SignSession(UUID playerUuid, Location signLoc, BlockData originalData,
                     UUID targetUuid, String targetName, boolean unlockMode,

@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
  *  v1.4: commands.clear, messages.protect.*, messages.clear.*,
  *        messages.migration.known-errors.type-only-from, messages.reload-warnings,
  *        messages.help entry for /aec clear
+ *  v1.5: messages.migration.nothing-to-migrate
  */
 public class LangMigrator {
 
@@ -154,7 +155,45 @@ public class LangMigrator {
         // --- v1.4: messages.help entry for /aec clear ---
         content = addClearHelpLineIfMissing(content, locale);
 
+        // --- v1.5: messages.migration.nothing-to-migrate ---
+        content = addMigrationNothingToMigrateIfMissing(content, locale);
+
         return content;
+    }
+
+    /**
+     * v1.5: adds {@code messages.migration.nothing-to-migrate}, so a migration from an empty
+     * source no longer reports a plain success. The key is inserted inside the
+     * {@code messages.migration} section (after its last flat key), never into a neighbouring
+     * section such as {@code messages.clear}.
+     */
+    private static String addMigrationNothingToMigrateIfMissing(String content, String locale) {
+        if (content.contains("nothing-to-migrate:")) return content;
+
+        int messagesIdx = content.indexOf("messages:");
+        if (messagesIdx < 0) return content;
+
+        Matcher migrationMatcher = Pattern.compile("(?m)^  migration:").matcher(content);
+        if (!migrationMatcher.find(messagesIdx)) return content;
+
+        // The section ends at the next two-space key (clear:, permission:, ...)
+        Matcher nextKey = Pattern.compile("(?m)^  [a-zA-Z0-9_-]+:").matcher(content);
+        int sectionEnd = nextKey.find(migrationMatcher.end()) ? nextKey.start() : content.length();
+        String section = content.substring(migrationMatcher.end(), sectionEnd);
+
+        Matcher anchor = Pattern.compile("(?m)^    (usage|success|failed):.*$").matcher(section);
+        if (!anchor.find()) return content;
+        int anchorEnd;
+        do {
+            anchorEnd = anchor.end();
+        } while (anchor.find());
+
+        String line = locale.equals("pl")
+                ? "    nothing-to-migrate: \"&8» &7Nie ma czego migrować: źródło &c%previous% &7jest puste, więc &a%new% &7zostało bez zmian.\""
+                : "    nothing-to-migrate: \"&8» &7Nothing to migrate: the &c%previous% &7source has no enderchest data, so &a%new% &7was left unchanged.\"";
+
+        int insertAt = migrationMatcher.end() + anchorEnd;
+        return content.substring(0, insertAt) + "\n" + line + content.substring(insertAt);
     }
 
     /**

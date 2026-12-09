@@ -2,6 +2,8 @@ package hukalan.hucznyEnderChest.listener;
 
 import hukalan.hucznyEnderChest.Main;
 import hukalan.hucznyEnderChest.update.UpdateChecker;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -19,14 +21,16 @@ public class AdminJoinListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerJoin(PlayerJoinEvent e) {
-        if (!e.getPlayer().hasPermission("hucznyenderchest.admin")) return;
+        Player player = e.getPlayer();
+        if (!player.hasPermission("hucznyenderchest.admin")) return;
         if (!plugin.getConfigManager().isUpdateCheckerNotify()) return;
 
-        // Small delay so the player sees it after the join message
-        org.bukkit.Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (e.getPlayer().isOnline()) {
-                updateChecker.notifyPlayer(e.getPlayer(), plugin.getDescription().getVersion());
+        // Small delay so the player sees it after the join message. Runs on the player's own
+        // thread because the notification touches the player (permission + chat).
+        SchedulerUtil.runForEntityLater(plugin, player, () -> {
+            if (player.isOnline()) {
+                updateChecker.notifyPlayer(player, plugin.getDescription().getVersion());
             }
-        }, 40L); // 2 seconds
+        }, null, 40L); // 2 seconds
     }
 }

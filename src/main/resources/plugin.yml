@@ -1,9 +1,11 @@
 name: HucznyEnderChest
-version: 1.4
+version: 1.5
 main: hukalan.hucznyEnderChest.Main
 api-version: 1.13
 description: Cool minecraft Plugin to manage enderchests on your server!
 author: hukalan_official
+# Folia needs thread safe region schedulers - the plugin uses them when Folia is detected.
+folia-supported: true
 # Optional: loading after LuckPerms lets offline permission lookups resolve instantly.
 # The plugin still works without it (it falls back to Bukkit permission defaults).
 softdepend: [LuckPerms]

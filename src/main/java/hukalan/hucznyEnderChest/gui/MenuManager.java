@@ -6,11 +6,13 @@ import hukalan.hucznyEnderChest.config.SelectorPageConfig;
 import hukalan.hucznyEnderChest.database.DatabaseManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
 import hukalan.hucznyEnderChest.util.CooldownMap;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import hukalan.hucznyEnderChest.util.SoundUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
@@ -112,7 +114,10 @@ public class MenuManager {
 
     /**
      * Removes all active inventories belonging to ownerUuid WITHOUT saving them and closes
-     * open GUIs (both chest inventories and selectors viewing this owner). Must run on main thread.
+     * open GUIs (both chest inventories and selectors viewing this owner).
+     *
+     * <p>Every viewer is closed on its own region thread, so this is safe to call from any region
+     * on Folia.</p>
      */
     public void clearLiveInventoriesForPlayer(UUID ownerUuid) {
         String prefix = ownerUuid.toString() + ":";
@@ -127,7 +132,7 @@ public class MenuManager {
         }
         for (Inventory inv : toClose) {
             for (HumanEntity viewer : new ArrayList<>(inv.getViewers())) {
-                viewer.closeInventory();
+                closeViewer(viewer);
             }
         }
         for (UUID viewerId : new ArrayList<>(openMenuPlayers)) {
@@ -135,25 +140,27 @@ public class MenuManager {
             if (p == null) {
                 continue;
             }
-            InventoryHolder topHolder = p.getOpenInventory().getTopInventory().getHolder();
-            if (topHolder instanceof SelectorHolder sh && sh.getTargetUuid().equals(ownerUuid)) {
-                p.closeInventory();
-            } else if (topHolder instanceof EnderChestHolder eh && eh.getOwnerUuid().equals(ownerUuid)) {
-                p.closeInventory();
-            }
+            runOnViewerThread(p, () -> {
+                InventoryHolder topHolder = p.getOpenInventory().getTopInventory().getHolder();
+                if (topHolder instanceof SelectorHolder sh && sh.getTargetUuid().equals(ownerUuid)) {
+                    p.closeInventory();
+                } else if (topHolder instanceof EnderChestHolder eh && eh.getOwnerUuid().equals(ownerUuid)) {
+                    p.closeInventory();
+                }
+            });
         }
     }
 
     /**
      * Removes all active inventories WITHOUT saving them and closes all open plugin GUIs.
-     * Must run on main thread.
+     * Safe to call from any region (each viewer is closed on its own thread).
      */
     public void clearAllLiveInventories() {
         List<Inventory> toClose = new ArrayList<>(activeInventories.values());
         activeInventories.clear();
         for (Inventory inv : toClose) {
             for (HumanEntity viewer : new ArrayList<>(inv.getViewers())) {
-                viewer.closeInventory();
+                closeViewer(viewer);
             }
         }
         for (UUID viewerId : new ArrayList<>(openMenuPlayers)) {
@@ -161,10 +168,12 @@ public class MenuManager {
             if (p == null) {
                 continue;
             }
-            InventoryHolder topHolder = p.getOpenInventory().getTopInventory().getHolder();
-            if (topHolder instanceof SelectorHolder || topHolder instanceof EnderChestHolder) {
-                p.closeInventory();
-            }
+            runOnViewerThread(p, () -> {
+                InventoryHolder topHolder = p.getOpenInventory().getTopInventory().getHolder();
+                if (topHolder instanceof SelectorHolder || topHolder instanceof EnderChestHolder) {
+                    p.closeInventory();
+                }
+            });
         }
     }
 
@@ -175,26 +184,32 @@ public class MenuManager {
      * change, which would otherwise leave players looking at stale menus (and could silently
      * drop items that sit in slots which are no longer storage slots).</p>
      *
-     * <p>Must run on the main thread.</p>
+     * <p>On Folia the snapshot of an inventory is taken on the thread that owns the viewing
+     * player, and a {@code alreadySaved} guard makes sure the chest is written exactly once even
+     * when several viewers live in different regions.</p>
      */
     public void flushAndCloseAll() {
-        List<Inventory> toClose = new ArrayList<>(activeInventories.values());
-        activeInventories.clear();
-
-        for (Inventory inv : toClose) {
+        final Set<String> alreadySaved = ConcurrentHashMap.newKeySet();
+        for (Map.Entry<String, Inventory> entry : new ArrayList<>(activeInventories.entrySet())) {
+            String key = entry.getKey();
+            Inventory inv = entry.getValue();
+            activeInventories.remove(key, inv);
             if (!(inv.getHolder() instanceof EnderChestHolder holder)) {
                 continue;
             }
-            ItemStack[] snapshot = EnderChestHolder.snapshotContents(holder, inv);
-            for (HumanEntity viewer : new ArrayList<>(inv.getViewers())) {
-                try {
-                    viewer.closeInventory();
-                } catch (Exception ignored) {
-                    // A player disconnecting mid-close must not abort the reload
-                }
+
+            List<HumanEntity> viewers = new ArrayList<>(inv.getViewers());
+            if (viewers.isEmpty()) {
+                // Nobody is looking at it, so no region owns the inventory and reading it is safe
+                snapshotAndSave(holder, inv, key, alreadySaved);
+                continue;
             }
-            scheduleChestSave(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(),
-                    inv.getSize() / 9, snapshot);
+            for (HumanEntity viewer : viewers) {
+                runOnViewerThread(viewer, () -> {
+                    snapshotAndSave(holder, inv, key, alreadySaved);
+                    closeViewer(viewer);
+                });
+            }
         }
 
         for (UUID viewerId : new ArrayList<>(openMenuPlayers)) {
@@ -202,20 +217,63 @@ public class MenuManager {
             if (player == null) {
                 continue;
             }
-            InventoryHolder topHolder = player.getOpenInventory().getTopInventory().getHolder();
-            if (topHolder instanceof EnderChestHolder || topHolder instanceof SelectorHolder) {
-                try {
-                    player.closeInventory();
-                } catch (Exception ignored) {
-                    // ignore
+            runOnViewerThread(player, () -> {
+                InventoryHolder topHolder = player.getOpenInventory().getTopInventory().getHolder();
+                if (topHolder instanceof EnderChestHolder || topHolder instanceof SelectorHolder) {
+                    try {
+                        player.closeInventory();
+                    } catch (Exception ignored) {
+                        // ignore
+                    }
                 }
-            }
+            });
         }
         openMenuPlayers.clear();
         pageSwitchingPlayers.clear();
         transitioningPlayers.clear();
         openCooldowns.clearAll();
         permissionCache.clear();
+    }
+
+    /**
+     * Runs {@code task} where {@code viewer} may be used safely: inline when the caller already
+     * owns that player's thread (always true on Paper/Spigot), otherwise on the viewer's region.
+     */
+    private void runOnViewerThread(HumanEntity viewer, Runnable task) {
+        if (!(viewer instanceof Entity entity)) {
+            task.run();
+            return;
+        }
+        if (SchedulerUtil.isEntityThread(entity)) {
+            task.run();
+            return;
+        }
+        SchedulerUtil.runForEntity(plugin, entity, task, null);
+    }
+
+    /** Closes a viewer, never throwing when the player is disconnecting mid-close. */
+    private void closeViewer(HumanEntity viewer) {
+        runOnViewerThread(viewer, () -> {
+            try {
+                viewer.closeInventory();
+            } catch (Exception ignored) {
+                // A player disconnecting mid-close must not abort the caller
+            }
+        });
+    }
+
+    /**
+     * Snapshots and queues the save of one open chest exactly once per flush.
+     * The snapshot must happen on a thread that owns the inventory, hence the caller decides
+     * where this runs.
+     */
+    private void snapshotAndSave(EnderChestHolder holder, Inventory inv, String key, Set<String> alreadySaved) {
+        if (!alreadySaved.add(key)) {
+            return;
+        }
+        ItemStack[] snapshot = EnderChestHolder.snapshotContents(holder, inv);
+        scheduleChestSave(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(),
+                inv.getSize() / 9, snapshot);
     }
 
     /**
@@ -234,7 +292,14 @@ public class MenuManager {
             if (!(inv.getHolder() instanceof EnderChestHolder holder)) {
                 continue;
             }
-            ItemStack[] snapshot = EnderChestHolder.snapshotContents(holder, inv);
+            ItemStack[] snapshot;
+            try {
+                snapshot = EnderChestHolder.snapshotContents(holder, inv);
+            } catch (Exception e) {
+                plugin.getLogger().severe("Could not read enderchest contents on shutdown for "
+                        + holder.getOwnerName() + " (chest " + holder.getChestId() + "): " + e.getMessage());
+                continue;
+            }
             if (databaseManager.isFunctional()) {
                 try {
                     databaseManager.saveChest(holder.getOwnerUuid(), holder.getOwnerName(), holder.getChestId(),
@@ -314,14 +379,14 @@ public class MenuManager {
                         ? preloadedPermissions
                         : resolveAllTargetPermissions(targetUuid);
             } catch (Exception e) {
-                Bukkit.getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runForEntity(plugin, viewer, () -> {
                     clearTransitioning(viewer.getUniqueId());
                     ChatUtil.sendMessage(viewer, configManager.getMsgDatabaseNotLoaded());
-                });
+                }, null);
                 return;
             }
 
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runForEntity(plugin, viewer, () -> {
                 try {
                     if (!viewer.isOnline()) return;
 
@@ -405,7 +470,7 @@ public class MenuManager {
                 } finally {
                     clearTransitioning(viewer.getUniqueId());
                 }
-            });
+            }, null);
         });
     }
 
@@ -447,10 +512,10 @@ public class MenuManager {
             return;
         }
 
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        SchedulerUtil.runAsync(plugin, () -> {
             Map<String, Boolean> resolved = resolveAllTargetPermissions(targetUuid);
             boolean hasAccess = hasLiveOrCachedPermission(targetUuid, resolved, firstCfg.getPermissionNode());
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runForEntity(plugin, viewer, () -> {
                 if (!viewer.isOnline()) {
                     clearTransitioning(viewer.getUniqueId());
                     return;
@@ -462,7 +527,7 @@ public class MenuManager {
                     playCSound(viewer, configManager.getSoundClickLocked());
                     ChatUtil.sendMessage(viewer, configManager.getMsgCantOpen());
                 }
-            });
+            }, null);
         });
     }
 
@@ -534,14 +599,14 @@ public class MenuManager {
                         ? preloadedPermissions
                         : resolveAllTargetPermissions(targetUuid);
             } catch (Exception e) {
-                Bukkit.getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runForEntity(plugin, viewer, () -> {
                     clearTransitioning(viewer.getUniqueId());
                     ChatUtil.sendMessage(viewer, configManager.getMsgDatabaseNotLoaded());
-                });
+                }, null);
                 return;
             }
 
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runForEntity(plugin, viewer, () -> {
                 try {
                     if (!viewer.isOnline()) return;
 
@@ -612,12 +677,14 @@ public class MenuManager {
                         }
                     }
 
-                    activeInventories.put(key, inv);
-                    openExistingInventory(viewer, inv, isPageSwitch);
+                    // Atomic registration: two regions may finish loading the same chest at once,
+                    // the loser opens the inventory that won instead of creating a second copy.
+                    Inventory registered = activeInventories.putIfAbsent(key, inv);
+                    openExistingInventory(viewer, registered != null ? registered : inv, isPageSwitch);
                 } finally {
                     clearTransitioning(viewer.getUniqueId());
                 }
-            });
+            }, null);
         });
     }
 
@@ -704,9 +771,9 @@ public class MenuManager {
 
     private void awaitAndRunAsync(CompletableFuture<Void> waitFuture, Runnable asyncWork) {
         if (waitFuture == null || waitFuture.isDone()) {
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, asyncWork);
+            SchedulerUtil.runAsync(plugin, asyncWork);
         } else {
-            waitFuture.whenComplete((v, err) -> Bukkit.getScheduler().runTaskAsynchronously(plugin, asyncWork));
+            waitFuture.whenComplete((v, err) -> SchedulerUtil.runAsync(plugin, asyncWork));
         }
     }
 
@@ -868,8 +935,12 @@ public class MenuManager {
         SoundUtil.play(player, soundName, configManager.getSoundVolume(), configManager.getSoundPitch());
     }
 
+    /**
+     * @return an immutable snapshot of the currently open chest inventories
+     *         (a copy, so callers iterating it while players open/close chests are safe)
+     */
     public Map<String, Inventory> getActiveInventories() {
-        return Collections.unmodifiableMap(activeInventories);
+        return Collections.unmodifiableMap(new HashMap<>(activeInventories));
     }
 
     /**

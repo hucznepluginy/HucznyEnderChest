@@ -4,6 +4,7 @@ import hukalan.hucznyEnderChest.Main;
 import hukalan.hucznyEnderChest.config.ConfigManager;
 import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import hukalan.hucznyEnderChest.util.PlayerResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
@@ -103,12 +104,12 @@ public class EnderChestCommand implements CommandExecutor, TabCompleter {
 
         // Offline player lookup and permission resolution run asynchronously to never block the main thread
         final boolean finalUnlockMode = unlockMode;
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        SchedulerUtil.runAsync(plugin, () -> {
             PlayerResolver.ResolvedPlayer resolved =
                     PlayerResolver.resolve(targetName, plugin.getDatabaseManager());
 
             if (resolved == null) {
-                Bukkit.getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runForSender(player, plugin, () -> {
                     if (player.isOnline()) {
                         ChatUtil.sendMessage(player, configManager.getMsgUnknownPlayer());
                     }
@@ -119,7 +120,7 @@ public class EnderChestCommand implements CommandExecutor, TabCompleter {
             Map<String, Boolean> resolvedPerms = menuManager.resolveAllTargetPermissions(resolved.uuid());
             boolean isExempt = resolvedPerms.getOrDefault(MenuManager.PERM_SEE_EXEMPT, false);
 
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runForSender(player, plugin, () -> {
                 if (!player.isOnline()) return;
                 if (isExempt) {
                     ChatUtil.sendMessage(player, configManager.getMsgCantSeeExempt());

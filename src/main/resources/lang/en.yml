@@ -45,6 +45,7 @@ messages:
     success: "&8» &7Succesfully migrated files from &c%previous% format &7to &a%new% format"
     failed: "&8» &7While doing the migration something went wrong.. check the console for more info!"
     usage: "&8» &7Correct ussage: &c/aec migration [old format] [new format]"
+    nothing-to-migrate: "&8» &7Nothing to migrate: the &c%previous% &7source has no enderchest data, so &a%new% &7was left unchanged."
     known-errors:
       same_databases: "&8» &7The database formats you typed as &cold &7and &cnew &7are &cthe same&7!"
       unknow: "&8» &7The database format you typed &f{arg} &7has not been found!"

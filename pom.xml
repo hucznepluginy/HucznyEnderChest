@@ -6,7 +6,7 @@
 
     <groupId>hukalan</groupId>
     <artifactId>HucznyEnderChest</artifactId>
-    <version>1.4</version>
+    <version>1.5</version>
     <packaging>jar</packaging>
 
     <name>HucznyEnderChest</name>
@@ -107,13 +107,23 @@
             <id>spigotmc-repo</id>
             <url>https://hub.spigotmc.org/nexus/content/repositories/snapshots/</url>
         </repository>
+        <repository>
+            <id>papermc-repo</id>
+            <url>https://repo.papermc.io/repository/maven-public/</url>
+        </repository>
     </repositories>
 
     <dependencies>
+        <!--
+            Folia API is a superset of the Paper/Bukkit API, so one dependency covers every
+            supported platform (Spigot, Paper and Folia). Nothing is bundled at runtime, the
+            server always provides the classes; the Folia specific schedulers are only linked
+            when Folia is detected (see util/SchedulerUtil).
+        -->
         <dependency>
-            <groupId>org.spigotmc</groupId>
-            <artifactId>spigot-api</artifactId>
-            <version>1.21.1-R0.1-SNAPSHOT</version>
+            <groupId>dev.folia</groupId>
+            <artifactId>folia-api</artifactId>
+            <version>1.21.4-R0.1-SNAPSHOT</version>
             <scope>provided</scope>
         </dependency>
 

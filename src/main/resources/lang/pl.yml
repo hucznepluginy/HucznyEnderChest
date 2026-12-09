@@ -41,6 +41,7 @@ messages:
     success: "&8» &7Migracja plików z formatu &c%previous% &7na &a%new% &7przebiegłą pomyślnie!"
     failed: "&8» &7Podczas migracji coś poszło nie tak.. sprawdź konsolę po więcej informacji!"
     usage: "&8» &7Poprawne użycie: &c/aec migracja [stary format] [nowy format]"
+    nothing-to-migrate: "&8» &7Nie ma czego migrować: źródło &c%previous% &7jest puste, więc &a%new% &7zostało bez zmian."
     known-errors:
       same_databases: "&8» &7Podano dwa te same typy baz danych!"
       unknow: "&8» &7Podany rodzaj bazy danych &f{arg} &7nie został znaleziony!"

@@ -15,6 +15,7 @@ import hukalan.hucznyEnderChest.search.SearchService;
 import hukalan.hucznyEnderChest.search.SignSearchManager;
 import hukalan.hucznyEnderChest.update.UpdateChecker;
 import hukalan.hucznyEnderChest.util.ChatUtil;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import hukalan.hucznyEnderChest.util.SoundUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.command.PluginCommand;
@@ -38,6 +39,9 @@ public class Main extends JavaPlugin {
     @Override
     public void onEnable() {
         instance = this;
+
+        // Must run before anything schedules a task: Folia rejects the classic Bukkit scheduler.
+        SchedulerUtil.init(this);
 
         getLogger().info("Starting plugin HucznyEnderChest...");
 
@@ -96,8 +100,11 @@ public class Main extends JavaPlugin {
         Bukkit.getPluginManager().registerEvents(signSearchManager, this);
         Bukkit.getPluginManager().registerEvents(new AdminJoinListener(this, updateChecker), this);
 
+        // v1.5: clean up temporary search signs a crash/unclean shutdown left in the world
+        signSearchManager.restorePendingSigns();
+
         // Claim command aliases in CommandMap after all plugins finish enabling
-        Bukkit.getScheduler().runTask(this, () -> forceClaimCommandMapAliases(enderchestPluginCmd, aenderchestPluginCmd));
+        SchedulerUtil.runGlobalLater(this, () -> forceClaimCommandMapAliases(enderchestPluginCmd, aenderchestPluginCmd), 1L);
 
         getLogger().info("Plugin HucznyEnderChest v" + getDescription().getVersion() + " successfully enabled!");
     }
@@ -105,7 +112,14 @@ public class Main extends JavaPlugin {
     @Override
     public void onDisable() {
         if (signSearchManager != null) {
-            signSearchManager.cleanupAll();
+            // Restores what it can; anything the region refuses stays in pending-signs.yml and is
+            // cleaned up on the next startup (Folia halts regions before plugins are disabled).
+            try {
+                signSearchManager.cleanupAll();
+            } catch (Exception e) {
+                // Never let the sign cleanup stop the chest saves below
+                getLogger().warning("Could not clean up temporary search signs: " + e.getMessage());
+            }
         }
 
         if (menuManager != null && databaseManager != null) {

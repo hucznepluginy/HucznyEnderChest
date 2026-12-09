@@ -8,6 +8,7 @@ import hukalan.hucznyEnderChest.search.ItemMatcher;
 import hukalan.hucznyEnderChest.search.SearchService;
 import hukalan.hucznyEnderChest.util.ChatUtil;
 import hukalan.hucznyEnderChest.util.PlayerResolver;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.command.Command;
@@ -115,15 +116,30 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
             EnderChestConfig firstCfg = configManager.getChestConfig(firstChestId);
             int targetRows = firstCfg != null ? firstCfg.getSize() : 3;
 
-            plugin.getDatabaseManager().migrate(from, to, firstChestId, targetRows, (success) -> {
-                if (success) {
+            plugin.getDatabaseManager().migrate(from, to, firstChestId, targetRows, (result) -> {
+                // The database layer calls back on the global thread - hop to the sender's thread
+                // so console/player messages are sent safely on Folia as well.
+                SchedulerUtil.runForSender(sender, plugin, () -> {
+                    if (!result.success()) {
+                        ChatUtil.sendMessage(sender, configManager.getMsgMigrationFailed());
+                        return;
+                    }
+
+                    if (result.sourceWasEmpty()) {
+                        // A migration replaces the migrated players' data, but an empty source
+                        // still leaves the destination untouched
+                        ChatUtil.sendMessage(sender, configManager.getMsgMigrationNothingToMigrate()
+                                .replace("%previous%", from.name())
+                                .replace("%new%", to.name()));
+                        return;
+                    }
+
                     String msg = configManager.getMsgMigrationSuccess()
                             .replace("%previous%", from.name())
-                            .replace("%new%", to.name());
+                            .replace("%new%", to.name())
+                            .replace("%players%", String.valueOf(result.migratedPlayers()));
                     ChatUtil.sendMessage(sender, msg);
-                } else {
-                    ChatUtil.sendMessage(sender, configManager.getMsgMigrationFailed());
-                }
+                });
             });
             return true;
         }
@@ -189,14 +205,14 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
                 return;
             }
             plugin.getMenuManager().clearAllLiveInventories();
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            SchedulerUtil.runAsync(plugin, () -> {
                 try {
                     plugin.getDatabaseManager().clearAllPlayers();
-                    Bukkit.getScheduler().runTask(plugin, () ->
+                    SchedulerUtil.runForSender(sender, plugin, () ->
                             ChatUtil.sendMessage(sender, configManager.getMsgClearSuccessAll()));
                 } catch (Exception e) {
                     plugin.getLogger().severe("Failed to clear all players' enderchests: " + e.getMessage());
-                    Bukkit.getScheduler().runTask(plugin, () -> sendClearFailed(sender));
+                    SchedulerUtil.runForSender(sender, plugin, () -> sendClearFailed(sender));
                 }
             });
             return;
@@ -210,30 +226,30 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        SchedulerUtil.runAsync(plugin, () -> {
             PlayerResolver.ResolvedPlayer resolved =
                     PlayerResolver.resolve(target, plugin.getDatabaseManager());
 
             if (resolved == null) {
-                Bukkit.getScheduler().runTask(plugin, () ->
+                SchedulerUtil.runForSender(sender, plugin, () ->
                         ChatUtil.sendMessage(sender, configManager.getMsgUnknownPlayer()));
                 return;
             }
 
-            Bukkit.getScheduler().runTask(plugin, () -> clearResolvedPlayer(sender, resolved.uuid(), resolved.name()));
+            SchedulerUtil.runForSender(sender, plugin, () -> clearResolvedPlayer(sender, resolved.uuid(), resolved.name()));
         });
     }
 
     private void clearResolvedPlayer(CommandSender sender, UUID targetUuid, String resolvedName) {
         plugin.getMenuManager().clearLiveInventoriesForPlayer(targetUuid);
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        SchedulerUtil.runAsync(plugin, () -> {
             try {
                 plugin.getDatabaseManager().clearPlayer(targetUuid);
-                Bukkit.getScheduler().runTask(plugin, () ->
+                SchedulerUtil.runForSender(sender, plugin, () ->
                         ChatUtil.sendMessage(sender, configManager.getMsgClearSuccess().replace("{player}", resolvedName)));
             } catch (Exception e) {
                 plugin.getLogger().severe("Failed to clear enderchests for " + resolvedName + ": " + e.getMessage());
-                Bukkit.getScheduler().runTask(plugin, () -> sendClearFailed(sender));
+                SchedulerUtil.runForSender(sender, plugin, () -> sendClearFailed(sender));
             }
         });
     }

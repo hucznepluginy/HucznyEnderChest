@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import hukalan.hucznyEnderChest.Main;
 import hukalan.hucznyEnderChest.util.ChatUtil;
+import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -39,7 +40,7 @@ public class UpdateChecker {
      * If an update is found, notifies console (always) and online admins (if notify=true in config).
      */
     public void check(boolean notifyAdmins) {
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        SchedulerUtil.runAsync(plugin, () -> {
             String current = plugin.getDescription().getVersion();
             String latest = fetchLatestVersion(current);
             if (latest == null) {
@@ -53,8 +54,9 @@ public class UpdateChecker {
                 plugin.getLogger().info("[UpdateChecker] Download: https://modrinth.com/plugin/hucznyenderchest/version/" + latest);
 
                 if (notifyAdmins) {
-                    Bukkit.getScheduler().runTask(plugin, () ->
-                            notifyOnlinePlayers(current, latest));
+                    // Chat/permission checks are region bound on Folia, so each admin is notified
+                    // on their own thread instead of on a single "main" thread.
+                    SchedulerUtil.runGlobal(plugin, () -> notifyOnlinePlayers(current, latest));
                 }
             } else {
                 plugin.getLogger().info("[UpdateChecker] Plugin is up to date (" + current + ").");
@@ -72,9 +74,11 @@ public class UpdateChecker {
 
     private void notifyOnlinePlayers(String current, String latest) {
         for (Player p : Bukkit.getOnlinePlayers()) {
-            if (p.hasPermission("hucznyenderchest.admin")) {
-                sendUpdateMessages(p, current, latest);
-            }
+            SchedulerUtil.runForEntity(plugin, p, () -> {
+                if (p.isOnline() && p.hasPermission("hucznyenderchest.admin")) {
+                    sendUpdateMessages(p, current, latest);
+                }
+            }, null);
         }
     }
 
