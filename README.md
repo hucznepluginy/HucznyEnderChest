@@ -105,11 +105,3 @@ Aliases: `/ec`, `/hucznyec`, `/hucznyenderchest` & `/aec`, `/ahucznyec`, `/ahucz
 | `hucznyenderchest.admin` | Access to `/aenderchest` and all sub-commands + Update Info |
 
 <div align="center">
-
-# Build from source
-
-</div>
-
-1. **Requirements:** JDK 21+ and Maven 3.9+.
-2. `mvn clean package` — runs the unit tests and produces `target/HucznyEnderChest-<version>.jar`.
-3. `mvn test` alone runs only the unit tests (no server required).
