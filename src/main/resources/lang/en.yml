@@ -72,6 +72,15 @@ messages:
         - "^^^^^^^^"
         - "Enter phrase"
         - "To search"
+      chat:
+        loop:
+          title: "&8☰ &6&lꜱᴇᴀʀᴄʜɪɴɢ &8☰"
+          subtitle: "&7Type the phrase to search in chat..."
+          actionbar: ""
+          duration:
+            fade-in: 0
+            fade-out: 0
+            stay: 30
       not-found: "&8» &7No items were found with that name."
       success:
         title: "&7\n&8----[ &6&lSEARCH RESULTS:&r &8]----\n&7"

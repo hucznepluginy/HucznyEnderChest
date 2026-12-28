@@ -2,9 +2,11 @@ package hukalan.hucznyEnderChest.database;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.inventory.ItemFactory;
 import org.bukkit.inventory.ItemStack;
 
 import java.io.*;
+import java.lang.reflect.Method;
 import java.util.*;
 import java.util.logging.Logger;
 import java.util.zip.GZIPInputStream;
@@ -90,9 +92,10 @@ public final class VanillaEnderChestReader {
         }
 
         Object rawEnderItems = root.get("EnderItems");
-        if (!(rawEnderItems instanceof List<?> list) || list.isEmpty()) {
+        if (!(rawEnderItems instanceof List<?>) || ((List<?>) rawEnderItems).isEmpty()) {
             return null;
         }
+        List<?> list = (List<?>) rawEnderItems;
 
         ItemStack[] contents = new ItemStack[allocSize];
         for (int i = 0; i < allocSize; i++) {
@@ -101,7 +104,8 @@ public final class VanillaEnderChestReader {
 
         boolean hasAny = false;
         for (Object entry : list) {
-            if (!(entry instanceof Map<?, ?> itemMap)) continue;
+            if (!(entry instanceof Map<?, ?>)) continue;
+            Map<?, ?> itemMap = (Map<?, ?>) entry;
             int slot = toInt(itemMap.get("Slot"), -1);
             if (slot < 0 || slot >= allocSize) continue;
 
@@ -117,7 +121,8 @@ public final class VanillaEnderChestReader {
     @SuppressWarnings({"unchecked", "deprecation"})
     private static ItemStack parseItemCompound(Map<String, Object> map) {
         Object idObj = map.get("id");
-        if (!(idObj instanceof String id) || id.isEmpty()) return null;
+        if (!(idObj instanceof String) || ((String) idObj).isEmpty()) return null;
+        String id = (String) idObj;
 
         Material mat = Material.matchMaterial(id);
         if (mat == null || mat == Material.AIR) return null;
@@ -127,17 +132,21 @@ public final class VanillaEnderChestReader {
         if (count <= 0) count = 1;
 
         Object componentsObj = map.get("components");
-        if (componentsObj instanceof Map<?, ?> components && !components.isEmpty()) {
+        if (componentsObj instanceof Map<?, ?> && !((Map<?, ?>) componentsObj).isEmpty()) {
+            Map<?, ?> components = (Map<?, ?>) componentsObj;
             try {
                 String snbt = mapToComponentBracket((Map<String, Object>) components);
-                ItemStack stack = Bukkit.getItemFactory().createItemStack(id + snbt);
-                stack.setAmount(count);
-                return stack;
+                ItemStack stack = createItemStackFromComponents(id + snbt);
+                if (stack != null) {
+                    stack.setAmount(count);
+                    return stack;
+                }
             } catch (Throwable ignored) {}
         }
 
         Object tagObj = map.get("tag");
-        if (tagObj instanceof Map<?, ?> tag && !tag.isEmpty()) {
+        if (tagObj instanceof Map<?, ?> && !((Map<?, ?>) tagObj).isEmpty()) {
+            Map<?, ?> tag = (Map<?, ?>) tagObj;
             try {
                 ItemStack base = new ItemStack(mat, count);
                 return Bukkit.getUnsafe().modifyItemStack(base, toSnbt(tag));
@@ -147,31 +156,55 @@ public final class VanillaEnderChestReader {
         return new ItemStack(mat, count);
     }
 
+    /**
+     * {@code ItemFactory#createItemStack(String)} (the 1.20.5+ item components syntax) does not
+     * exist in the 1.16.5 API the legacy artifact is compiled against, so it is called
+     * reflectively. On older servers the {@code components} NBT tag does not exist anyway and the
+     * caller falls back to the classic {@code tag} handling.
+     */
+    private static ItemStack createItemStackFromComponents(String itemDescription) {
+        try {
+            ItemFactory factory = Bukkit.getItemFactory();
+            Method method = ItemFactory.class.getMethod("createItemStack", String.class);
+            Object result = method.invoke(factory, itemDescription);
+            return result instanceof ItemStack ? (ItemStack) result : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static Object readPayload(DataInputStream in, byte type) throws IOException {
-        return switch (type) {
-            case TAG_BYTE -> in.readByte();
-            case TAG_SHORT -> in.readShort();
-            case TAG_INT -> in.readInt();
-            case TAG_LONG -> in.readLong();
-            case TAG_FLOAT -> in.readFloat();
-            case TAG_DOUBLE -> in.readDouble();
-            case TAG_BYTE_ARRAY -> {
+        switch (type) {
+            case TAG_BYTE:
+                return in.readByte();
+            case TAG_SHORT:
+                return in.readShort();
+            case TAG_INT:
+                return in.readInt();
+            case TAG_LONG:
+                return in.readLong();
+            case TAG_FLOAT:
+                return in.readFloat();
+            case TAG_DOUBLE:
+                return in.readDouble();
+            case TAG_BYTE_ARRAY: {
                 int len = in.readInt();
                 byte[] arr = new byte[len];
                 in.readFully(arr);
-                yield new NbtByteArray(arr);
+                return new NbtByteArray(arr);
             }
-            case TAG_STRING -> in.readUTF();
-            case TAG_LIST -> {
+            case TAG_STRING:
+                return in.readUTF();
+            case TAG_LIST: {
                 byte elemType = in.readByte();
                 int len = in.readInt();
                 List<Object> list = new ArrayList<>(Math.max(0, len));
                 for (int i = 0; i < len; i++) {
                     list.add(readPayload(in, elemType));
                 }
-                yield list;
+                return list;
             }
-            case TAG_COMPOUND -> {
+            case TAG_COMPOUND: {
                 Map<String, Object> map = new LinkedHashMap<>();
                 while (true) {
                     byte childType = in.readByte();
@@ -179,22 +212,23 @@ public final class VanillaEnderChestReader {
                     String name = in.readUTF();
                     map.put(name, readPayload(in, childType));
                 }
-                yield map;
+                return map;
             }
-            case TAG_INT_ARRAY -> {
+            case TAG_INT_ARRAY: {
                 int len = in.readInt();
                 int[] arr = new int[len];
                 for (int i = 0; i < len; i++) arr[i] = in.readInt();
-                yield new NbtIntArray(arr);
+                return new NbtIntArray(arr);
             }
-            case TAG_LONG_ARRAY -> {
+            case TAG_LONG_ARRAY: {
                 int len = in.readInt();
                 long[] arr = new long[len];
                 for (int i = 0; i < len; i++) arr[i] = in.readLong();
-                yield new NbtLongArray(arr);
+                return new NbtLongArray(arr);
             }
-            default -> throw new IOException("Unknown NBT tag type: " + type);
-        };
+            default:
+                throw new IOException("Unknown NBT tag type: " + type);
+        }
     }
 
     private static String mapToComponentBracket(Map<String, Object> components) {
@@ -211,38 +245,42 @@ public final class VanillaEnderChestReader {
 
     @SuppressWarnings("unchecked")
     private static String toSnbt(Object val) {
-        if (val instanceof Byte b) return b + "b";
-        if (val instanceof Short s) return s + "s";
-        if (val instanceof Integer i) return String.valueOf(i);
-        if (val instanceof Long l) return l + "L";
-        if (val instanceof Float f) return f + "f";
-        if (val instanceof Double d) return d + "d";
-        if (val instanceof String str) return quoteSnbtString(str);
-        if (val instanceof NbtByteArray ba) {
+        if (val instanceof Byte) return val + "b";
+        if (val instanceof Short) return val + "s";
+        if (val instanceof Integer) return String.valueOf(val);
+        if (val instanceof Long) return val + "L";
+        if (val instanceof Float) return val + "f";
+        if (val instanceof Double) return val + "d";
+        if (val instanceof String) return quoteSnbtString((String) val);
+        if (val instanceof NbtByteArray) {
+            byte[] data = ((NbtByteArray) val).data;
             StringBuilder sb = new StringBuilder("[B;");
-            for (int i = 0; i < ba.data.length; i++) {
+            for (int i = 0; i < data.length; i++) {
                 if (i > 0) sb.append(',');
-                sb.append(ba.data[i]).append('b');
+                sb.append(data[i]).append('b');
             }
             return sb.append(']').toString();
         }
-        if (val instanceof NbtIntArray ia) {
+        if (val instanceof NbtIntArray) {
+            int[] data = ((NbtIntArray) val).data;
             StringBuilder sb = new StringBuilder("[I;");
-            for (int i = 0; i < ia.data.length; i++) {
+            for (int i = 0; i < data.length; i++) {
                 if (i > 0) sb.append(',');
-                sb.append(ia.data[i]);
+                sb.append(data[i]);
             }
             return sb.append(']').toString();
         }
-        if (val instanceof NbtLongArray la) {
+        if (val instanceof NbtLongArray) {
+            long[] data = ((NbtLongArray) val).data;
             StringBuilder sb = new StringBuilder("[L;");
-            for (int i = 0; i < la.data.length; i++) {
+            for (int i = 0; i < data.length; i++) {
                 if (i > 0) sb.append(',');
-                sb.append(la.data[i]).append('L');
+                sb.append(data[i]).append('L');
             }
             return sb.append(']').toString();
         }
-        if (val instanceof List<?> list) {
+        if (val instanceof List<?>) {
+            List<?> list = (List<?>) val;
             StringBuilder sb = new StringBuilder("[");
             for (int i = 0; i < list.size(); i++) {
                 if (i > 0) sb.append(',');
@@ -250,7 +288,8 @@ public final class VanillaEnderChestReader {
             }
             return sb.append(']').toString();
         }
-        if (val instanceof Map<?, ?> map) {
+        if (val instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) val;
             StringBuilder sb = new StringBuilder("{");
             boolean first = true;
             for (Map.Entry<?, ?> e : ((Map<Object, Object>) map).entrySet()) {
@@ -273,10 +312,33 @@ public final class VanillaEnderChestReader {
     }
 
     private static int toInt(Object obj, int fallback) {
-        return obj instanceof Number n ? n.intValue() : fallback;
+        return obj instanceof Number ? ((Number) obj).intValue() : fallback;
     }
 
-    private record NbtByteArray(byte[] data) {}
-    private record NbtIntArray(int[] data) {}
-    private record NbtLongArray(long[] data) {}
+    /** NBT byte array marker (plain classes instead of records keep this Java 8 compatible). */
+    private static final class NbtByteArray {
+        final byte[] data;
+
+        NbtByteArray(byte[] data) {
+            this.data = data;
+        }
+    }
+
+    /** NBT int array marker. */
+    private static final class NbtIntArray {
+        final int[] data;
+
+        NbtIntArray(int[] data) {
+            this.data = data;
+        }
+    }
+
+    /** NBT long array marker. */
+    private static final class NbtLongArray {
+        final long[] data;
+
+        NbtLongArray(long[] data) {
+            this.data = data;
+        }
+    }
 }

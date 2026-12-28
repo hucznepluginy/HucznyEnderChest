@@ -38,7 +38,7 @@ messages:
     - "&8» &7W przeciwnym razie zainstaluj nową wersję &8(&a{new}&8) &7z [&aModrinth](https://modrinth.com/plugin/hucznyenderchest/version/{new}) &7lub [&fGitHub](https://github.com/hxnrys/HucznyEnderChest/releases/tag/{new}) &7zamiast używać starej! &8(&c{old}&8)"
     - ""
   migration:
-    success: "&8» &7Migracja plików z formatu &c%previous% &7na &a%new% &7przebiegłą pomyślnie!"
+    success: "&8» &7Migracja plików z formatu &c%previous% &7na &a%new% &7przebiegła pomyślnie!"
     failed: "&8» &7Podczas migracji coś poszło nie tak.. sprawdź konsolę po więcej informacji!"
     usage: "&8» &7Poprawne użycie: &c/aec migracja [stary format] [nowy format]"
     nothing-to-migrate: "&8» &7Nie ma czego migrować: źródło &c%previous% &7jest puste, więc &a%new% &7zostało bez zmian."
@@ -68,6 +68,15 @@ messages:
         - "^^^^^^^^"
         - "Wprowadź frazę"
         - "Do wyszukania"
+      chat:
+        loop:
+          title: "&8☰ &6&lᴡʏꜱᴢᴜᴋɪᴡᴀɴɪᴇ &8☰"
+          subtitle: "&7Wpisz frazę do wyszukania na czacie..."
+          actionbar: ""
+          duration:
+            fade-in: 0
+            fade-out: 0
+            stay: 30
       not-found: "&8» &7Żadne itemy nie zostały znalezione."
       success:
         title: "&7\n&8----[ &6&lWYNIKI WYSZUKIWANIA:&r &8]----\n&7"

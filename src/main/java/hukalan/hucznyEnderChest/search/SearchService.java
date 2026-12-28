@@ -40,7 +40,51 @@ public class SearchService {
         this.menuManager = menuManager;
     }
 
-    public record PlayerSearchResult(UUID uuid, String playerName, List<ItemMatcher.ItemMatch> matches) {}
+    public static final class PlayerSearchResult {
+
+        private final UUID uuid;
+        private final String playerName;
+        private final List<ItemMatcher.ItemMatch> matches;
+
+        public PlayerSearchResult(UUID uuid, String playerName, List<ItemMatcher.ItemMatch> matches) {
+            this.uuid = uuid;
+            this.playerName = playerName;
+            this.matches = matches;
+        }
+
+        public UUID uuid() {
+            return uuid;
+        }
+
+        public String playerName() {
+            return playerName;
+        }
+
+        public List<ItemMatcher.ItemMatch> matches() {
+            return matches;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof PlayerSearchResult)) return false;
+            PlayerSearchResult other = (PlayerSearchResult) o;
+            return Objects.equals(uuid, other.uuid)
+                    && Objects.equals(playerName, other.playerName)
+                    && Objects.equals(matches, other.matches);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(uuid, playerName, matches);
+        }
+
+        @Override
+        public String toString() {
+            return "PlayerSearchResult[uuid=" + uuid + ", playerName=" + playerName
+                    + ", matches=" + matches + "]";
+        }
+    }
 
     /**
      * Searches accessible enderchests of targetUuid (used by Sign search GUI).
@@ -68,7 +112,8 @@ public class SearchService {
 
             allowedChestIds.add(chestId);
             Inventory activeInv = menuManager.getActiveInventory(targetUuid, chestId);
-            if (activeInv != null && activeInv.getHolder() instanceof EnderChestHolder holder) {
+            if (activeInv != null && activeInv.getHolder() instanceof EnderChestHolder) {
+                EnderChestHolder holder = (EnderChestHolder) activeInv.getHolder();
                 liveChests.put(chestId, EnderChestHolder.snapshotContents(holder, activeInv));
             }
         }
@@ -135,7 +180,8 @@ public class SearchService {
         Map<UUID, String> liveOwnerNames = new HashMap<>();
 
         for (Inventory inv : menuManager.getActiveInventories().values()) {
-            if (inv.getHolder() instanceof EnderChestHolder holder) {
+            if (inv.getHolder() instanceof EnderChestHolder) {
+                EnderChestHolder holder = (EnderChestHolder) inv.getHolder();
                 UUID owner = holder.getOwnerUuid();
                 liveByPlayer.computeIfAbsent(owner, k -> new HashMap<>())
                         .put(holder.getChestId(), EnderChestHolder.snapshotContents(holder, inv));
@@ -153,7 +199,8 @@ public class SearchService {
         final BossBar[] bossBarHolder = new BossBar[1];
         final SchedulerHandle[] bossBarTask = new SchedulerHandle[1];
 
-        if (sender instanceof Player adminPlayer) {
+        if (sender instanceof Player) {
+            Player adminPlayer = (Player) sender;
             BarColor color = parseBarColor(configManager.getSearchBossBarColor());
             BarStyle style = parseBarStyle(configManager.getSearchBossBarType());
             // Entity timer: boss bars belong to the player, so they must be updated from the
@@ -230,7 +277,7 @@ public class SearchService {
             SchedulerUtil.runForSender(sender, plugin, () -> {
                 cleanupBossBar(bossBarHolder[0], bossBarTask[0]);
 
-                if (sender instanceof Player p && !p.isOnline()) return;
+                if (sender instanceof Player && !((Player) sender).isOnline()) return;
 
                 if (hadError) {
                     ChatUtil.sendMessage(sender, configManager.getMsgDatabaseNotLoaded());

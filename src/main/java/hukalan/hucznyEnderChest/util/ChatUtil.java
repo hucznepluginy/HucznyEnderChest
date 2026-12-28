@@ -43,7 +43,9 @@ public class ChatUtil {
 
     private static String translateColors(String text) {
         Matcher matcher = HEX_PATTERN.matcher(text);
-        StringBuilder buffer = new StringBuilder();
+        // StringBuffer (not StringBuilder): Matcher#appendReplacement(StringBuffer, String) is the
+        // only overload available on Java 8, the StringBuilder one was added in Java 9.
+        StringBuffer buffer = new StringBuffer();
         while (matcher.find()) {
             String hex = matcher.group(1);
             matcher.appendReplacement(buffer, ChatColor.of("#" + hex).toString());
@@ -65,8 +67,8 @@ public class ChatUtil {
         if (trimmed.isEmpty()) return;
 
         if (message.contains("](")) {
-            if (sender instanceof Player player) {
-                player.spigot().sendMessage(parseLinks(message));
+            if (sender instanceof Player) {
+                ((Player) sender).spigot().sendMessage(parseLinks(message));
             } else {
                 sender.sendMessage(color(stripMarkdownLinks(message)));
             }

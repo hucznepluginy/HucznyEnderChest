@@ -7,6 +7,7 @@ import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -30,7 +31,7 @@ public class ActionItemConfig {
     public ActionItemConfig(Material material, String displayName, List<String> lore, boolean glowing) {
         this.material = material != null ? material : Material.BARRIER;
         this.displayName = displayName != null ? displayName : "";
-        this.lore = lore != null ? List.copyOf(lore) : Collections.emptyList();
+        this.lore = lore != null ? Collections.unmodifiableList(new ArrayList<>(lore)) : Collections.emptyList();
         this.glowing = glowing;
 
         this.coloredName = ChatUtil.color(this.displayName);
@@ -41,7 +42,7 @@ public class ActionItemConfig {
             placeholders |= containsPlaceholder(safeLine);
             loreBuffer.add(ChatUtil.color(safeLine));
         }
-        this.coloredLore = List.copyOf(loreBuffer);
+        this.coloredLore = Collections.unmodifiableList(loreBuffer);
         this.hasPlaceholders = placeholders;
     }
 
@@ -114,14 +115,34 @@ public class ActionItemConfig {
         }
 
         if (glowing) {
-            try {
-                meta.setEnchantmentGlintOverride(true);
-            } catch (Throwable t) {
+            if (!applyGlintOverride(meta)) {
                 meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
             }
         }
         item.setItemMeta(meta);
         return item;
+    }
+
+    /**
+     * Applies the 1.20.5+ {@code ItemMeta#setEnchantmentGlintOverride(Boolean)} reflectively: the
+     * method does not exist in the 1.16.5 API the legacy artifact is compiled against.
+     *
+     * @return {@code true} when the server supports the glint override and it was applied
+     */
+    private static boolean applyGlintOverride(ItemMeta meta) {
+        try {
+            Method method = ItemMeta.class.getMethod("setEnchantmentGlintOverride", Boolean.class);
+            method.invoke(meta, Boolean.TRUE);
+            return true;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method method = ItemMeta.class.getMethod("setEnchantmentGlintOverride", boolean.class);
+            method.invoke(meta, Boolean.TRUE);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean containsPlaceholder(String text) {

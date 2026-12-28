@@ -14,13 +14,65 @@ public final class ItemMatcher {
 
     private ItemMatcher() {}
 
-    public record SearchCriteria(
-            String queryRaw,
-            String queryLower,
-            ItemStack strictReference,
-            boolean strict,
-            boolean seeInsideShulker
-    ) {
+    public static final class SearchCriteria {
+
+        private final String queryRaw;
+        private final String queryLower;
+        private final ItemStack strictReference;
+        private final boolean strict;
+        private final boolean seeInsideShulker;
+
+        public SearchCriteria(String queryRaw, String queryLower, ItemStack strictReference, boolean strict,
+                              boolean seeInsideShulker) {
+            this.queryRaw = queryRaw;
+            this.queryLower = queryLower;
+            this.strictReference = strictReference;
+            this.strict = strict;
+            this.seeInsideShulker = seeInsideShulker;
+        }
+
+        public String queryRaw() {
+            return queryRaw;
+        }
+
+        public String queryLower() {
+            return queryLower;
+        }
+
+        public ItemStack strictReference() {
+            return strictReference;
+        }
+
+        public boolean strict() {
+            return strict;
+        }
+
+        public boolean seeInsideShulker() {
+            return seeInsideShulker;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof SearchCriteria)) return false;
+            SearchCriteria other = (SearchCriteria) o;
+            return strict == other.strict && seeInsideShulker == other.seeInsideShulker
+                    && Objects.equals(queryRaw, other.queryRaw)
+                    && Objects.equals(queryLower, other.queryLower)
+                    && Objects.equals(strictReference, other.strictReference);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(queryRaw, queryLower, strictReference, strict, seeInsideShulker);
+        }
+
+        @Override
+        public String toString() {
+            return "SearchCriteria[queryRaw=" + queryRaw + ", queryLower=" + queryLower
+                    + ", strict=" + strict + ", seeInsideShulker=" + seeInsideShulker + "]";
+        }
+
         public static SearchCriteria fromPhrase(String phrase, boolean strict, boolean seeInsideShulker) {
             String trimmed = phrase == null ? "" : phrase.trim();
             return new SearchCriteria(trimmed, trimmed.toLowerCase(Locale.ROOT), null, strict, seeInsideShulker);
@@ -44,12 +96,58 @@ public final class ItemMatcher {
         }
     }
 
-    public record ItemMatch(
-            int chestId,
-            String chestDisplayName,
-            String slotLabel,
-            ItemStack item
-    ) {}
+    public static final class ItemMatch {
+
+        private final int chestId;
+        private final String chestDisplayName;
+        private final String slotLabel;
+        private final ItemStack item;
+
+        public ItemMatch(int chestId, String chestDisplayName, String slotLabel, ItemStack item) {
+            this.chestId = chestId;
+            this.chestDisplayName = chestDisplayName;
+            this.slotLabel = slotLabel;
+            this.item = item;
+        }
+
+        public int chestId() {
+            return chestId;
+        }
+
+        public String chestDisplayName() {
+            return chestDisplayName;
+        }
+
+        public String slotLabel() {
+            return slotLabel;
+        }
+
+        public ItemStack item() {
+            return item;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof ItemMatch)) return false;
+            ItemMatch other = (ItemMatch) o;
+            return chestId == other.chestId
+                    && Objects.equals(chestDisplayName, other.chestDisplayName)
+                    && Objects.equals(slotLabel, other.slotLabel)
+                    && Objects.equals(item, other.item);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(chestId, chestDisplayName, slotLabel, item);
+        }
+
+        @Override
+        public String toString() {
+            return "ItemMatch[chestId=" + chestId + ", chestDisplayName=" + chestDisplayName
+                    + ", slotLabel=" + slotLabel + "]";
+        }
+    }
 
     public static List<ItemMatch> scanChest(int chestId, EnderChestConfig chestConfig, String playerName,
                                             ItemStack[] contents, SearchCriteria criteria) {
@@ -86,8 +184,10 @@ public final class ItemMatcher {
         // Only inspect inside Shulker Boxes when explicitly enabled (admin -seeinsideshulker flag)
         if (criteria.seeInsideShulker() && !insideShulker && isShulkerBox(item.getType())) {
             try {
-                if (item.hasItemMeta() && item.getItemMeta() instanceof BlockStateMeta bsm
-                        && bsm.getBlockState() instanceof ShulkerBox shulkerBox) {
+                ItemMeta rawMeta = item.hasItemMeta() ? item.getItemMeta() : null;
+                if (rawMeta instanceof BlockStateMeta && ((BlockStateMeta) rawMeta).getBlockState() instanceof ShulkerBox) {
+                    BlockStateMeta bsm = (BlockStateMeta) rawMeta;
+                    ShulkerBox shulkerBox = (ShulkerBox) bsm.getBlockState();
                     ItemStack[] inner = shulkerBox.getInventory().getContents();
                     for (int subSlot = 0; subSlot < inner.length; subSlot++) {
                         ItemStack subItem = inner[subSlot];

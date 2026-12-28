@@ -6,6 +6,7 @@ import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
 import hukalan.hucznyEnderChest.util.SchedulerHandle;
 import hukalan.hucznyEnderChest.util.SchedulerUtil;
+import hukalan.hucznyEnderChest.util.SignCompat;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
@@ -14,8 +15,6 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.Sign;
 import org.bukkit.block.data.BlockData;
-import org.bukkit.block.sign.Side;
-import org.bukkit.block.sign.SignSide;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -94,18 +93,20 @@ public class SignSearchManager implements Listener {
         rememberPendingBlock(signLoc, originalData);
 
         block.setType(Material.OAK_SIGN, false);
-        if (!(block.getState() instanceof Sign sign)) {
+        if (!(block.getState() instanceof Sign)) {
             block.setBlockData(originalData, false);
             forgetPendingBlock(signLoc);
             return;
         }
+        Sign sign = (Sign) block.getState();
 
-        SignSide front = sign.getSide(Side.FRONT);
+        List<String> coloredPrompt = new ArrayList<>(4);
         for (int i = 0; i < 4; i++) {
             String raw = i < promptLines.size() ? promptLines.get(i) : "";
-            front.setLine(i, ChatUtil.color(raw));
+            coloredPrompt.add(ChatUtil.color(raw));
         }
-        sign.setWaxed(false);
+        SignCompat.writeLines(sign, coloredPrompt);
+        SignCompat.setUnwaxed(sign);
         sign.update(true, false);
 
         SignSession session = new SignSession(
@@ -135,8 +136,8 @@ public class SignSearchManager implements Listener {
                 cleanupSession(player.getUniqueId());
                 return;
             }
-            if (signLoc.getBlock().getState() instanceof Sign freshSign) {
-                player.openSign(freshSign, Side.FRONT);
+            if (signLoc.getBlock().getState() instanceof Sign) {
+                SignCompat.openSignEditor(player, (Sign) signLoc.getBlock().getState());
             } else {
                 cleanupSession(player.getUniqueId());
             }

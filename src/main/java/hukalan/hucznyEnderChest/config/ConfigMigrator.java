@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
  *       without modifying existing chest layouts (pages.enderchests.<id>)
  *    -> apply missing v1.4 keys (protect.open-cooldown/disable-*,
  *       settings.command-priority, settings.metrics)
+ *    -> apply the missing v1.6 key (settings.search-mode)
  *    -> update the version header to {@link #TARGET_VERSION}
  *  - Every start (also when config.yml is already up to date) the standalone files are checked:
  *    -> sounds.yml gets the v1.4 "volume" / "pitch" playback modifiers when missing
@@ -32,7 +33,7 @@ import java.util.regex.Pattern;
  */
 public class ConfigMigrator {
 
-    private static final String TARGET_VERSION = "1.4";
+    private static final String TARGET_VERSION = "1.6";
     private final Plugin plugin;
     private final Logger log;
 
@@ -141,6 +142,13 @@ public class ConfigMigrator {
         String afterMetrics = injectSettingsMetricsIfMissing(content);
         if (!afterMetrics.equals(content)) {
             content = afterMetrics;
+            changed = true;
+        }
+
+        // 8. v1.6: settings.search-mode (sign editor or chat prompt)
+        String afterSearchMode = injectSearchModeIfMissing(content);
+        if (!afterSearchMode.equals(content)) {
+            content = afterSearchMode;
             changed = true;
         }
 
@@ -305,6 +313,41 @@ public class ConfigMigrator {
 
         Matcher langMatcher = Pattern.compile("(?m)^  lang:.*$").matcher(settingsBody);
         int insertAt = langMatcher.find() ? sectionStart + langMatcher.end() : sectionStart;
+        return content.substring(0, insertAt) + block + content.substring(insertAt);
+    }
+
+    /**
+     * v1.6: adds {@code settings.search-mode} to configs created before the key existed. Inserted
+     * right after {@code settings.metrics} to mirror the shipped layout; {@code CHAT_AND_SIGN}
+     * keeps the sign editor wherever the server has the 1.20+ sign API and falls back to chat on
+     * older servers.
+     */
+    static String injectSearchModeIfMissing(String content) {
+        Matcher settingsMatcher = Pattern.compile("(?m)^settings:\\s*(?:#.*)?$").matcher(content);
+        if (!settingsMatcher.find()) return content;
+
+        int sectionStart = settingsMatcher.end();
+        Matcher nextTop = Pattern.compile("(?m)^[a-zA-Z0-9_-]+:").matcher(content);
+        int sectionEnd = nextTop.find(sectionStart) ? nextTop.start() : content.length();
+        String settingsBody = content.substring(sectionStart, sectionEnd);
+
+        if (Pattern.compile("(?m)^  search-mode:").matcher(settingsBody).find()) {
+            return content;
+        }
+
+        String block =
+                "\n  # How the player search takes the phrase from the player" +
+                "\n  # \"CHAT_ONLY\" - always asks for the phrase in chat (works on every server version)" +
+                "\n  # \"CHAT_AND_SIGN\" - uses the sign editor on 1.20+ servers, chat on older ones (1.16 - 1.19)" +
+                "\n  search-mode: \"CHAT_AND_SIGN\"";
+
+        Matcher anchorMatcher = Pattern.compile("(?m)^  metrics:.*$").matcher(settingsBody);
+        boolean anchored = anchorMatcher.find();
+        if (!anchored) {
+            anchorMatcher = Pattern.compile("(?m)^  lang:.*$").matcher(settingsBody);
+            anchored = anchorMatcher.find();
+        }
+        int insertAt = anchored ? sectionStart + anchorMatcher.end() : sectionStart;
         return content.substring(0, insertAt) + block + content.substring(insertAt);
     }
 

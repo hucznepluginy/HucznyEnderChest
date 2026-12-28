@@ -4,6 +4,7 @@ import hukalan.hucznyEnderChest.database.DatabaseManager;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -20,7 +21,41 @@ public final class PlayerResolver {
     /**
      * Resolved player identity.
      */
-    public record ResolvedPlayer(UUID uuid, String name) {
+    public static final class ResolvedPlayer {
+
+        private final UUID uuid;
+        private final String name;
+
+        public ResolvedPlayer(UUID uuid, String name) {
+            this.uuid = uuid;
+            this.name = name;
+        }
+
+        public UUID uuid() {
+            return uuid;
+        }
+
+        public String name() {
+            return name;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof ResolvedPlayer)) return false;
+            ResolvedPlayer other = (ResolvedPlayer) o;
+            return Objects.equals(uuid, other.uuid) && Objects.equals(name, other.name);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(uuid, name);
+        }
+
+        @Override
+        public String toString() {
+            return "ResolvedPlayer[uuid=" + uuid + ", name=" + name + "]";
+        }
     }
 
     /**

@@ -6,19 +6,36 @@
 
     <groupId>hukalan</groupId>
     <artifactId>HucznyEnderChest</artifactId>
-    <version>1.5</version>
+    <version>1.6</version>
     <packaging>jar</packaging>
 
     <name>HucznyEnderChest</name>
 
+    <!--
+        Two artifacts are built from the same sources:
+
+          * modern (default, no profile) - Java 21 bytecode, compiled against folia-api 1.21.4:
+            target/HucznyEnderChest-1.6.jar           -> Minecraft 1.20.5+ / 1.21.x / 26.x, Folia included
+          * legacy (-Plegacy) - Java 8 bytecode (class file 52), compiled against spigot-api 1.16.5:
+            target-legacy/HucznyEnderChest-1.6-legacy.jar -> Minecraft 1.16.5 - 1.20.4 (servers running Java 8+), no Folia
+
+        The sources therefore have to stay Java 8 compatible; anything that only exists in the
+        newer API (sign sides, glint override, Folia schedulers) is accessed reflectively.
+    -->
     <properties>
         <java.version>21</java.version>
+        <hikaricp.version>5.1.0</hikaricp.version>
+        <!-- Written into plugin.yml by resource filtering; false for the legacy artifact. -->
+        <folia.supported>true</folia.supported>
+        <!-- Empty for the modern artifact, "-legacy" for the Java 8 one. -->
+        <artifact.suffix></artifact.suffix>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.build.outputTimestamp>2026-12-05T00:00:00Z</project.build.outputTimestamp>
     </properties>
 
     <build>
         <defaultGoal>clean package</defaultGoal>
+        <finalName>${project.artifactId}-${project.version}${artifact.suffix}</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -115,18 +132,10 @@
 
     <dependencies>
         <!--
-            Folia API is a superset of the Paper/Bukkit API, so one dependency covers every
-            supported platform (Spigot, Paper and Folia). Nothing is bundled at runtime, the
-            server always provides the classes; the Folia specific schedulers are only linked
-            when Folia is detected (see util/SchedulerUtil).
+            The server API (folia-api for the modern artifact, spigot-api 1.16.5 for the legacy
+            one) is added by the profiles below - it is always scope "provided", nothing is
+            bundled at runtime.
         -->
-        <dependency>
-            <groupId>dev.folia</groupId>
-            <artifactId>folia-api</artifactId>
-            <version>1.21.4-R0.1-SNAPSHOT</version>
-            <scope>provided</scope>
-        </dependency>
-
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
@@ -161,10 +170,14 @@
             <scope>compile</scope>
         </dependency>
 
+        <!--
+            HikariCP 5.x is Java 11 bytecode, so the legacy (Java 8) artifact shades HikariCP 4.0.3
+            instead (see the legacy profile). The API used by DatabaseManager is identical.
+        -->
         <dependency>
             <groupId>com.zaxxer</groupId>
             <artifactId>HikariCP</artifactId>
-            <version>5.1.0</version>
+            <version>${hikaricp.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.slf4j</groupId>
@@ -195,4 +208,107 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <profiles>
+        <!--
+            Default build: Java 21 bytecode against the 1.21.4 API (Folia included).
+            mvn clean package            -> target/HucznyEnderChest-1.6.jar
+        -->
+        <profile>
+            <id>modern</id>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <dependencies>
+                <!--
+                    Folia API is a superset of the Paper/Bukkit API, so one dependency covers every
+                    platform of this artifact (Spigot, Paper and Folia). The Folia specific
+                    schedulers are only linked when Folia is detected (see util/SchedulerUtil).
+                -->
+                <dependency>
+                    <groupId>dev.folia</groupId>
+                    <artifactId>folia-api</artifactId>
+                    <version>1.21.4-R0.1-SNAPSHOT</version>
+                    <scope>provided</scope>
+                </dependency>
+            </dependencies>
+        </profile>
+
+        <!--
+            Legacy build for Minecraft 1.16.5 - 1.20.4 (servers still running Java 8 - Java 17):
+            mvn clean package -Plegacy  -> target-legacy/HucznyEnderChest-1.6-legacy.jar
+
+            Every class is compiled for Java 8 (class file 52) against the 1.16.5 Spigot API, so the
+            jar loads on old JVMs and old plugin remappers. Differences to the modern build:
+              * folia-api is not on the classpath and util/FoliaSchedulerBackend.java is not
+                compiled - Folia does not exist below 1.20 and SchedulerUtil only references that
+                class by name, so the legacy jar simply never loads it,
+              * HikariCP 4.0.3 (Java 8 bytecode) is shaded instead of 5.1.0 (Java 11),
+              * tests are skipped - they are written for the modern toolchain and the same production
+                sources are already covered by the modern build,
+              * META-INF/versions/** (multi-release classes of h2/sqlite-jdbc) are dropped so no
+                Java 9+ class file ends up in a jar meant for Java 8 / old plugin remappers.
+        -->
+        <profile>
+            <id>legacy</id>
+            <properties>
+                <java.version>8</java.version>
+                <hikaricp.version>4.0.3</hikaricp.version>
+                <folia.supported>false</folia.supported>
+                <artifact.suffix>-legacy</artifact.suffix>
+                <maven.test.skip>true</maven.test.skip>
+            </properties>
+            <dependencies>
+                <dependency>
+                    <groupId>org.spigotmc</groupId>
+                    <artifactId>spigot-api</artifactId>
+                    <version>1.16.5-R0.1-SNAPSHOT</version>
+                    <scope>provided</scope>
+                </dependency>
+            </dependencies>
+            <build>
+                <!--
+                    A separate build directory keeps the Java 8 classes away from the Java 21 ones:
+                    both builds share the sources but not target/classes, so running the profiles one
+                    after another (even without clean) can never mix bytecode versions.
+                -->
+                <directory>${project.basedir}/target-legacy</directory>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/util/FoliaSchedulerBackend.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-shade-plugin</artifactId>
+                        <executions>
+                            <!--
+                                Configured inside the "default" execution on purpose: the filters of
+                                the base build live there, and an execution level configuration wins
+                                over a plugin level one.
+                            -->
+                            <execution>
+                                <id>default</id>
+                                <configuration>
+                                    <filters>
+                                        <filter>
+                                            <artifact>*:*</artifact>
+                                            <excludes>
+                                                <exclude>META-INF/versions/**</exclude>
+                                            </excludes>
+                                        </filter>
+                                    </filters>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

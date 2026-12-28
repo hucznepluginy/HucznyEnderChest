@@ -10,6 +10,8 @@ import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.server.TabCompleteEvent;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -20,16 +22,16 @@ import java.util.Set;
  */
 public class CommandOverrideListener implements Listener {
 
-    private static final Set<String> PLAYER_ALIASES = Set.of(
+    private static final Set<String> PLAYER_ALIASES = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
             "ec", "enderchest", "hucznyec", "hucznyenderchest",
             "hucznyenderchest:ec", "hucznyenderchest:enderchest",
             "hucznyenderchest:hucznyec", "hucznyenderchest:hucznyenderchest"
-    );
-    private static final Set<String> ADMIN_ALIASES = Set.of(
+    )));
+    private static final Set<String> ADMIN_ALIASES = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
             "aec", "aenderchest", "ahucznyec", "ahucznyenderchest",
             "hucznyenderchest:aec", "hucznyenderchest:aenderchest",
             "hucznyenderchest:ahucznyec", "hucznyenderchest:ahucznyenderchest"
-    );
+    )));
 
     private final EnderChestCommand enderChestCommand;
     private final PluginCommand enderChestPluginCmd;

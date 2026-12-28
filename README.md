@@ -40,6 +40,7 @@
 
 - This plugin is a **standalone** which means __NO OTHER PLUGINS REQUIRED__ (i would recommend permission plugin tho)
 - It was built on **Java 21**, mostly tested on **Java 21**, **1.21.4** and **Java 25**, **26.3** (also Java 21 is **required** at least)
+- Since **1.6** version it also comes with `legacy` version which works even with **Java 8** & **1.16**
 - You can view our [bStats](https://bstats.org/plugin/bukkit/HucznyEnderChest/35737) to see who and where actually uses our plugin!
 
 <div align="center">

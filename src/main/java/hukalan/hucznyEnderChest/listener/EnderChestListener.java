@@ -6,10 +6,12 @@ import hukalan.hucznyEnderChest.config.SelectorPageConfig;
 import hukalan.hucznyEnderChest.gui.EnderChestHolder;
 import hukalan.hucznyEnderChest.gui.MenuManager;
 import hukalan.hucznyEnderChest.gui.SelectorHolder;
+import hukalan.hucznyEnderChest.search.ChatSearchManager;
 import hukalan.hucznyEnderChest.search.SignSearchManager;
 import hukalan.hucznyEnderChest.util.ChatUtil;
 import hukalan.hucznyEnderChest.util.CooldownMap;
 import hukalan.hucznyEnderChest.util.SchedulerUtil;
+import hukalan.hucznyEnderChest.util.SignCompat;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -61,26 +63,35 @@ public class EnderChestListener implements Listener {
     private final ConfigManager configManager;
     private final MenuManager menuManager;
     private final SignSearchManager signSearchManager;
+    private final ChatSearchManager chatSearchManager;
     private final CooldownMap<UUID> clickCooldowns = new CooldownMap<>();
 
     public EnderChestListener(Plugin plugin, ConfigManager configManager, MenuManager menuManager) {
-        this(plugin, configManager, menuManager, null);
+        this(plugin, configManager, menuManager, null, null);
     }
 
     public EnderChestListener(Plugin plugin, ConfigManager configManager, MenuManager menuManager, SignSearchManager signSearchManager) {
+        this(plugin, configManager, menuManager, signSearchManager, null);
+    }
+
+    public EnderChestListener(Plugin plugin, ConfigManager configManager, MenuManager menuManager,
+                              SignSearchManager signSearchManager, ChatSearchManager chatSearchManager) {
         this.plugin = plugin;
         this.configManager = configManager;
         this.menuManager = menuManager;
         this.signSearchManager = signSearchManager;
+        this.chatSearchManager = chatSearchManager;
     }
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onInventoryClick(InventoryClickEvent e) {
-        if (!(e.getWhoClicked() instanceof Player player))
+        if (!(e.getWhoClicked() instanceof Player))
             return;
+        Player player = (Player) e.getWhoClicked();
         Inventory topInv = e.getView().getTopInventory();
 
-        if (topInv.getHolder() instanceof SelectorHolder holder) {
+        if (topInv.getHolder() instanceof SelectorHolder) {
+            SelectorHolder holder = (SelectorHolder) topInv.getHolder();
             e.setCancelled(true);
             if (configManager.isDisableCreative() && player.getGameMode() == GameMode.CREATIVE) {
                 player.closeInventory();
@@ -135,7 +146,8 @@ public class EnderChestListener implements Listener {
             return;
         }
 
-        if (topInv.getHolder() instanceof EnderChestHolder holder) {
+        if (topInv.getHolder() instanceof EnderChestHolder) {
+            EnderChestHolder holder = (EnderChestHolder) topInv.getHolder();
             if (configManager.isDisableCreative() && player.getGameMode() == GameMode.CREATIVE) {
                 e.setCancelled(true);
                 player.closeInventory();
@@ -199,9 +211,7 @@ public class EnderChestListener implements Listener {
                         menuManager.switchToSelector(player, holder, topInv);
                     }
                 } else if ("search".equalsIgnoreCase(action)) {
-                    if (signSearchManager != null) {
-                        signSearchManager.openSearchSign(player, holder, topInv);
-                    }
+                    openPlayerSearch(player, holder, topInv);
                 }
                 return;
             }
@@ -283,8 +293,9 @@ public class EnderChestListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onInventoryDrag(InventoryDragEvent e) {
-        if (!(e.getWhoClicked() instanceof Player player))
+        if (!(e.getWhoClicked() instanceof Player))
             return;
+        Player player = (Player) e.getWhoClicked();
         Inventory topInv = e.getView().getTopInventory();
 
         if (topInv.getHolder() instanceof SelectorHolder) {
@@ -292,7 +303,8 @@ public class EnderChestListener implements Listener {
             return;
         }
 
-        if (topInv.getHolder() instanceof EnderChestHolder holder) {
+        if (topInv.getHolder() instanceof EnderChestHolder) {
+            EnderChestHolder holder = (EnderChestHolder) topInv.getHolder();
             if (configManager.isDisableCreative() && player.getGameMode() == GameMode.CREATIVE) {
                 e.setCancelled(true);
                 player.closeInventory();
@@ -339,9 +351,16 @@ public class EnderChestListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onInventoryClose(InventoryCloseEvent e) {
+        // Closing a menu cancels a pending chat search prompt. The chat prompt itself closes the
+        // menu before arming, so this never drops a freshly armed session.
+        if (chatSearchManager != null && e.getPlayer() instanceof Player) {
+            chatSearchManager.clearPending(((Player) e.getPlayer()).getUniqueId());
+        }
         Inventory topInv = e.getInventory();
-        if (topInv.getHolder() instanceof EnderChestHolder holder) {
-            if (e.getPlayer() instanceof Player player) {
+        if (topInv.getHolder() instanceof EnderChestHolder) {
+            EnderChestHolder holder = (EnderChestHolder) topInv.getHolder();
+            if (e.getPlayer() instanceof Player) {
+                Player player = (Player) e.getPlayer();
                 menuManager.setMenuClosed(player.getUniqueId());
                 menuManager.clearTransitioning(player.getUniqueId());
                 if (!menuManager.isPageSwitching(player.getUniqueId())) {
@@ -353,7 +372,8 @@ public class EnderChestListener implements Listener {
                 menuManager.saveChestIfActive(holder, topInv);
             }
         } else if (topInv.getHolder() instanceof SelectorHolder) {
-            if (e.getPlayer() instanceof Player player) {
+            if (e.getPlayer() instanceof Player) {
+                Player player = (Player) e.getPlayer();
                 menuManager.setMenuClosed(player.getUniqueId());
                 menuManager.clearTransitioning(player.getUniqueId());
             }
@@ -365,13 +385,30 @@ public class EnderChestListener implements Listener {
         Player player = e.getPlayer();
         UUID uuid = player.getUniqueId();
         Inventory topInv = player.getOpenInventory().getTopInventory();
-        if (topInv.getHolder() instanceof EnderChestHolder holder && topInv.getViewers().size() <= 1) {
-            menuManager.saveChestIfActive(holder, topInv);
+        if (topInv.getHolder() instanceof EnderChestHolder && topInv.getViewers().size() <= 1) {
+            menuManager.saveChestIfActive((EnderChestHolder) topInv.getHolder(), topInv);
         }
         clickCooldowns.clear(uuid);
         // Permissions may change while the player is offline - never serve a stale snapshot
         menuManager.invalidatePermissions(uuid);
         menuManager.clearPlayerState(uuid);
+    }
+
+    /**
+     * Starts the player search: the sign editor on servers with the 1.20+ sign API, the chat
+     * prompt on older ones. {@code settings.search-mode} can force the chat prompt everywhere.
+     */
+    private void openPlayerSearch(Player player, EnderChestHolder holder, Inventory topInv) {
+        boolean useSign = configManager.getSearchMode() == ConfigManager.SearchMode.CHAT_AND_SIGN
+                && signSearchManager != null
+                && SignCompat.supportsSignSides();
+        if (useSign) {
+            signSearchManager.openSearchSign(player, holder, topInv);
+            return;
+        }
+        if (chatSearchManager != null) {
+            chatSearchManager.arm(player, holder, topInv);
+        }
     }
 
     private boolean isModifyExempt(EnderChestHolder holder) {

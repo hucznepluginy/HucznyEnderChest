@@ -236,7 +236,7 @@ public class DatabaseManager {
         config.setPoolName("HucznyEnderChest-" + type.name());
 
         switch (type) {
-            case H2 -> {
+            case H2: {
                 Class.forName("org.h2.Driver");
                 String basePath = h2BasePath(file);
                 config.setDriverClassName("org.h2.Driver");
@@ -244,8 +244,9 @@ public class DatabaseManager {
                 config.setMaximumPoolSize(5);
                 config.setMinimumIdle(1);
                 config.setConnectionTimeout(10000L);
+                break;
             }
-            case SQLITE -> {
+            case SQLITE: {
                 Class.forName("org.sqlite.JDBC");
                 config.setDriverClassName("org.sqlite.JDBC");
                 config.setJdbcUrl("jdbc:sqlite:" + file.getAbsolutePath());
@@ -253,8 +254,9 @@ public class DatabaseManager {
                 config.setMaximumPoolSize(1);
                 config.setConnectionInitSql("PRAGMA busy_timeout=5000;");
                 config.setConnectionTimeout(10000L);
+                break;
             }
-            case MYSQL -> {
+            case MYSQL: {
                 Class.forName("com.mysql.cj.jdbc.Driver");
                 config.setDriverClassName("com.mysql.cj.jdbc.Driver");
                 config.setJdbcUrl("jdbc:mysql://" + host + ":" + port + "/" + db + "?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8");
@@ -268,8 +270,10 @@ public class DatabaseManager {
                 config.addDataSourceProperty("cachePrepStmts", "true");
                 config.addDataSourceProperty("prepStmtCacheSize", "250");
                 config.addDataSourceProperty("prepStmtCacheSqlLimit", "2048");
+                break;
             }
-            default -> throw new IllegalArgumentException("Unknown database type: " + type);
+            default:
+                throw new IllegalArgumentException("Unknown database type: " + type);
         }
 
         return new HikariDataSource(config);
@@ -277,22 +281,25 @@ public class DatabaseManager {
 
     private static Connection createDirectConnection(DatabaseType type, File file, String host, int port, String db, String user, String pass)
             throws SQLException, ClassNotFoundException {
-        return switch (type) {
-            case H2 -> {
+        switch (type) {
+            case H2: {
                 Class.forName("org.h2.Driver");
                 String basePath = h2BasePath(file);
-                yield DriverManager.getConnection("jdbc:h2:" + basePath + ";MODE=MySQL;NON_KEYWORDS=KEY,VALUE;AUTO_SERVER=TRUE");
+                return DriverManager.getConnection("jdbc:h2:" + basePath + ";MODE=MySQL;NON_KEYWORDS=KEY,VALUE;AUTO_SERVER=TRUE");
             }
-            case SQLITE -> {
+            case SQLITE: {
                 Class.forName("org.sqlite.JDBC");
-                yield DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
+                return DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
             }
-            case MYSQL -> {
+            case MYSQL: {
                 Class.forName("com.mysql.cj.jdbc.Driver");
-                yield DriverManager.getConnection("jdbc:mysql://" + host + ":" + port + "/" + db + "?autoReconnect=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8", user, pass);
+                return DriverManager.getConnection("jdbc:mysql://" + host + ":" + port + "/" + db + "?autoReconnect=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8", user, pass);
             }
-            case VANILLA -> throw new IllegalArgumentException("VANILLA does not use JDBC connections");
-        };
+            case VANILLA:
+                throw new IllegalArgumentException("VANILLA does not use JDBC connections");
+            default:
+                throw new IllegalArgumentException("Unknown database type: " + type);
+        }
     }
 
     public ItemStack[] loadChest(UUID uuid, int chestId, int defaultSize) throws Exception {

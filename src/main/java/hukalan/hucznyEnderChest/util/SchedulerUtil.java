@@ -161,8 +161,8 @@ public final class SchedulerUtil {
         if (task == null) {
             return;
         }
-        if (sender instanceof Entity entity) {
-            runForEntity(plugin, entity, task, null);
+        if (sender instanceof Entity) {
+            runForEntity(plugin, (Entity) sender, task, null);
         } else {
             runGlobal(plugin, task);
         }

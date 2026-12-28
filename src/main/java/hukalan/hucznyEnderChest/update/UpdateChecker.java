@@ -10,22 +10,24 @@ import hukalan.hucznyEnderChest.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
+import java.io.BufferedReader;
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.List;
 
 public class UpdateChecker {
 
     private static final String MODRINTH_VERSIONS_URL = "https://api.modrinth.com/v2/project/hucznyenderchest/version";
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
-    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
-            .connectTimeout(REQUEST_TIMEOUT)
-            .build();
+    /**
+     * Connect/read timeout in milliseconds. {@code HttpURLConnection} is used instead of the
+     * Java 11 {@code java.net.http.HttpClient} so the same source also compiles for the Java 8
+     * legacy artifact.
+     */
+    private static final int REQUEST_TIMEOUT_MS = 10_000;
 
     private final Main plugin;
     private volatile String latestVersion = null;
@@ -93,34 +95,49 @@ public class UpdateChecker {
     }
 
     private String fetchLatestVersion(String currentVersion) {
+        HttpURLConnection connection = null;
         try {
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(MODRINTH_VERSIONS_URL))
-                    .timeout(REQUEST_TIMEOUT)
-                    .header("User-Agent", "HucznyEnderChest/" + currentVersion)
-                    .GET()
-                    .build();
-            HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() != 200) return null;
+            connection = (HttpURLConnection) new URL(MODRINTH_VERSIONS_URL).openConnection();
+            connection.setConnectTimeout(REQUEST_TIMEOUT_MS);
+            connection.setReadTimeout(REQUEST_TIMEOUT_MS);
+            connection.setRequestMethod("GET");
+            connection.setRequestProperty("User-Agent", "HucznyEnderChest/" + currentVersion);
+            connection.setRequestProperty("Accept", "application/json");
+            if (connection.getResponseCode() != 200) return null;
 
-            return parseLatestVersion(response.body());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            plugin.getLogger().warning("[UpdateChecker] Update check interrupted.");
-            return null;
+            return parseLatestVersion(readBody(connection.getInputStream()));
         } catch (IOException | RuntimeException e) {
             plugin.getLogger().warning("[UpdateChecker] Error checking for updates: " + e.getMessage());
             return null;
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
         }
     }
 
+    private static String readBody(InputStream stream) throws IOException {
+        StringBuilder builder = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            char[] buffer = new char[4096];
+            int read;
+            while ((read = reader.read(buffer)) != -1) {
+                builder.append(buffer, 0, read);
+            }
+        }
+        return builder.toString();
+    }
+
+    @SuppressWarnings("deprecation")
     public static String parseLatestVersion(String jsonBody) {
         if (jsonBody == null || jsonBody.isEmpty()) return null;
         try {
-            JsonElement parsed = JsonParser.parseString(jsonBody);
+            // new JsonParser().parse(...) is the only variant available both in the gson 2.8
+            // shipped with 1.16.5 servers and in the gson of modern servers.
+            JsonElement parsed = new JsonParser().parse(jsonBody);
             if (!parsed.isJsonArray()) return null;
             JsonArray versions = parsed.getAsJsonArray();
-            if (versions.isEmpty()) return null;
+            if (versions.size() == 0) return null;
 
             JsonObject latestObj = versions.get(0).getAsJsonObject();
             JsonElement verElem = latestObj.get("version_number");

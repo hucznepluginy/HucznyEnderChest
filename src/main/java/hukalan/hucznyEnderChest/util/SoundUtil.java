@@ -121,7 +121,7 @@ public final class SoundUtil {
                 return null;
             }
             Object value = field.get(null);
-            return value instanceof Sound sound ? sound : null;
+            return value instanceof Sound ? (Sound) value : null;
         } catch (NoSuchFieldException | IllegalAccessException | RuntimeException | LinkageError e) {
             // No such constant on this server version (or the server API class itself cannot be linked):
             // the caller falls back to the namespaced key overload of playSound.

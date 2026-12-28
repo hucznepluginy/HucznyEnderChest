@@ -21,6 +21,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -32,8 +33,10 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
     private final ConfigManager configManager;
     private final SearchService searchService;
 
-    private static final List<String> DB_SOURCE_TYPES = List.of("H2", "MySQL", "SQLite", "Vanilla");
-    private static final List<String> DB_TARGET_TYPES = List.of("H2", "MySQL", "SQLite");
+    private static final List<String> DB_SOURCE_TYPES =
+            Collections.unmodifiableList(Arrays.asList("H2", "MySQL", "SQLite", "Vanilla"));
+    private static final List<String> DB_TARGET_TYPES =
+            Collections.unmodifiableList(Arrays.asList("H2", "MySQL", "SQLite"));
 
     public AdminEnderChestCommand(Main plugin, ConfigManager configManager, SearchService searchService) {
         this.plugin = plugin;
@@ -43,7 +46,7 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command cmd, @NotNull String label, @NotNull String[] args) {
-        if (sender instanceof Player player && !player.hasPermission("hucznyenderchest.admin")) {
+        if (sender instanceof Player && !((Player) sender).hasPermission("hucznyenderchest.admin")) {
             ChatUtil.sendMessage(sender, configManager.getMsgCantUseCommands());
             return true;
         }
@@ -168,7 +171,8 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
 
         ItemMatcher.SearchCriteria criteria;
         if (queryParts.isEmpty()) {
-            if (sender instanceof Player player) {
+            if (sender instanceof Player) {
+                Player player = (Player) sender;
                 ItemStack hand = player.getInventory().getItemInMainHand();
                 if (hand == null || hand.getType() == Material.AIR) {
                     ChatUtil.sendMessage(sender, configManager.getMsgSearchAdminUsage());
@@ -263,7 +267,7 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command cmd, @NotNull String label, @NotNull String[] args) {
-        if (sender instanceof Player player && !player.hasPermission("hucznyenderchest.admin")) {
+        if (sender instanceof Player && !((Player) sender).hasPermission("hucznyenderchest.admin")) {
             return Collections.emptyList();
         }
 
@@ -272,7 +276,8 @@ public class AdminEnderChestCommand implements CommandExecutor, TabCompleter {
         String cmdMigration = configManager.getCmdMigration();
         String cmdSearch = configManager.getCmdSearch();
         String cmdClear = configManager.getCmdClear();
-        List<String> subCommands = List.of(cmdHelp, cmdMigration, cmdSearch, cmdReload, cmdClear);
+        List<String> subCommands = Collections.unmodifiableList(
+                Arrays.asList(cmdHelp, cmdMigration, cmdSearch, cmdReload, cmdClear));
 
         if (args.length == 1) {
             List<String> matches = new ArrayList<>();

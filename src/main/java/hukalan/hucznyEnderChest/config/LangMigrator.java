@@ -22,6 +22,7 @@ import java.util.regex.Pattern;
  *        messages.migration.known-errors.type-only-from, messages.reload-warnings,
  *        messages.help entry for /aec clear
  *  v1.5: messages.migration.nothing-to-migrate
+ *  v1.6: messages.search.player.chat.*
  */
 public class LangMigrator {
 
@@ -158,7 +159,58 @@ public class LangMigrator {
         // --- v1.5: messages.migration.nothing-to-migrate ---
         content = addMigrationNothingToMigrateIfMissing(content, locale);
 
+        // --- v1.6: messages.search.player.chat ---
+        content = addSearchChatPromptIfMissing(content, locale);
+
         return content;
+    }
+
+    /**
+     * v1.6: adds {@code messages.search.player.chat} (the chat prompt shown while the player types
+     * the search phrase) to language files that only describe the sign editor. The block is
+     * inserted right before {@code messages.search.player.not-found} to mirror the shipped layout,
+     * or at the end of the {@code player} section when that key is missing.
+     */
+    private static String addSearchChatPromptIfMissing(String content, String locale) {
+        int messagesIdx = content.indexOf("messages:");
+        if (messagesIdx < 0) return content;
+
+        Matcher searchMatcher = Pattern.compile("(?m)^  search:").matcher(content);
+        if (!searchMatcher.find(messagesIdx)) return content;
+
+        Matcher playerMatcher = Pattern.compile("(?m)^    player:").matcher(content);
+        if (!playerMatcher.find(searchMatcher.end())) return content;
+
+        int playerStart = playerMatcher.end();
+        Matcher nextKey = Pattern.compile("(?m)^(?:  |    )[a-zA-Z0-9_-]+:").matcher(content);
+        int playerEnd = nextKey.find(playerStart) ? nextKey.start() : content.length();
+        String playerBody = content.substring(playerStart, playerEnd);
+
+        if (Pattern.compile("(?m)^      chat:").matcher(playerBody).find()) return content;
+
+        String block = "pl".equals(locale) ? SEARCH_CHAT_BLOCK_PL : SEARCH_CHAT_BLOCK_EN;
+
+        Matcher notFoundMatcher = Pattern.compile("(?m)^      not-found:").matcher(playerBody);
+        if (notFoundMatcher.find()) {
+            int insertAt = playerStart + notFoundMatcher.start();
+            return content.substring(0, insertAt) + block + "\n" + content.substring(insertAt);
+        }
+
+        int insertAt = playerStart + stripTrailing(playerBody).length();
+        return content.substring(0, insertAt) + "\n" + block + content.substring(insertAt);
+    }
+
+    /**
+     * Java 8 compatible equivalent of {@code String#stripTrailing()} (which is Java 11+).
+     * Everything after the last non-whitespace character is dropped.
+     */
+    static String stripTrailing(String value) {
+        if (value == null) return "";
+        int end = value.length();
+        while (end > 0 && Character.isWhitespace(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(0, end);
     }
 
     /**
@@ -348,6 +400,28 @@ public class LangMigrator {
     }
 
     // Raw YAML blocks — written exactly as they should appear in the lang file
+    private static final String SEARCH_CHAT_BLOCK_EN =
+            "      chat:\n" +
+            "        loop:\n" +
+            "          title: \"\u00268\u2630 \u00266\u0026l\uA731\u1D07\u1D00\u0280\u1D04\u029C\u026A\u0274\u0262 \u00268\u2630\"\n" +
+            "          subtitle: \"\u00267Type the phrase to search in chat...\"\n" +
+            "          actionbar: \"\"\n" +
+            "          duration:\n" +
+            "            fade-in: 0\n" +
+            "            fade-out: 0\n" +
+            "            stay: 30";
+
+    private static final String SEARCH_CHAT_BLOCK_PL =
+            "      chat:\n" +
+            "        loop:\n" +
+            "          title: \"\u00268\u2630 \u00266\u0026l\u1D21\u028F\uA731\u1D22\u1D1C\u1D0B\u026A\u1D21\u1D00\u0274\u026A\u1D07 \u00268\u2630\"\n" +
+            "          subtitle: \"\u00267Wpisz fraz\u0119 do wyszukania na czacie...\"\n" +
+            "          actionbar: \"\"\n" +
+            "          duration:\n" +
+            "            fade-in: 0\n" +
+            "            fade-out: 0\n" +
+            "            stay: 30";
+
     private static final String UPDATE_BLOCK_EN =
             "  update:\n" +
             "    - \"\"\n" +

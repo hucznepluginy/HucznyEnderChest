@@ -11,6 +11,7 @@ import hukalan.hucznyEnderChest.listener.AdminJoinListener;
 import hukalan.hucznyEnderChest.listener.CommandOverrideListener;
 import hukalan.hucznyEnderChest.listener.EnderChestListener;
 import hukalan.hucznyEnderChest.metrics.MetricsManager;
+import hukalan.hucznyEnderChest.search.ChatSearchManager;
 import hukalan.hucznyEnderChest.search.SearchService;
 import hukalan.hucznyEnderChest.search.SignSearchManager;
 import hukalan.hucznyEnderChest.update.UpdateChecker;
@@ -33,6 +34,7 @@ public class Main extends JavaPlugin {
     private UpdateChecker updateChecker;
     private SearchService searchService;
     private SignSearchManager signSearchManager;
+    private ChatSearchManager chatSearchManager;
     private CommandOverrideListener commandOverrideListener;
     private final Listener commandPreprocessListener = new Listener() {};
 
@@ -64,7 +66,9 @@ public class Main extends JavaPlugin {
 
         this.menuManager = new MenuManager(this, configManager, databaseManager);
         this.searchService = new SearchService(this, configManager, databaseManager, menuManager);
+        // v1.6: the chat prompt covers servers without the 1.20+ sign API and CHAT_ONLY setups
         this.signSearchManager = new SignSearchManager(this, configManager, menuManager, searchService);
+        this.chatSearchManager = new ChatSearchManager(this, configManager, menuManager, searchService);
 
         // v1.2: Update Checker
         this.updateChecker = new UpdateChecker(this);
@@ -93,11 +97,12 @@ public class Main extends JavaPlugin {
         }
 
         // Listeners
-        Bukkit.getPluginManager().registerEvents(new EnderChestListener(this, configManager, menuManager, signSearchManager), this);
+        Bukkit.getPluginManager().registerEvents(new EnderChestListener(this, configManager, menuManager, signSearchManager, chatSearchManager), this);
         this.commandOverrideListener = new CommandOverrideListener(ecCmd, enderchestPluginCmd, aecCmd, aenderchestPluginCmd);
         Bukkit.getPluginManager().registerEvents(commandOverrideListener, this);
         registerCommandOverridePreprocess();
         Bukkit.getPluginManager().registerEvents(signSearchManager, this);
+        Bukkit.getPluginManager().registerEvents(chatSearchManager, this);
         Bukkit.getPluginManager().registerEvents(new AdminJoinListener(this, updateChecker), this);
 
         // v1.5: clean up temporary search signs a crash/unclean shutdown left in the world
@@ -119,6 +124,15 @@ public class Main extends JavaPlugin {
             } catch (Exception e) {
                 // Never let the sign cleanup stop the chest saves below
                 getLogger().warning("Could not clean up temporary search signs: " + e.getMessage());
+            }
+        }
+
+        if (chatSearchManager != null) {
+            // Stops the looping title prompts, otherwise they would keep firing during shutdown
+            try {
+                chatSearchManager.cleanupAll();
+            } catch (Exception e) {
+                getLogger().warning("Could not stop the chat search prompts: " + e.getMessage());
             }
         }
 
@@ -211,8 +225,8 @@ public class Main extends JavaPlugin {
                 commandPreprocessListener,
                 configManager.getCommandPriority(),
                 (listener, event) -> {
-                    if (event instanceof PlayerCommandPreprocessEvent preprocessEvent) {
-                        commandOverrideListener.onPlayerCommandPreprocess(preprocessEvent);
+                    if (event instanceof PlayerCommandPreprocessEvent) {
+                        commandOverrideListener.onPlayerCommandPreprocess((PlayerCommandPreprocessEvent) event);
                     }
                 },
                 this,

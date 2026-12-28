@@ -1,4 +1,4 @@
-version: 1.4 # Don't touch, it's so that the config can now auto-update
+version: 1.6 # Don't touch, it's so that the config can now auto-update
 protect:
   # Cooldown between switching from different pages (maybe it will be usefull, maybe it blocks some exploits idk but its cool)
   switch-cooldown: 250
@@ -30,6 +30,10 @@ settings:
   lang: "en.yml"
   # Should the plugin send anonymous usage statistics to bStats? (https://bstats.org/plugin/bukkit/HucznyEnderChest/35737)
   metrics: true
+  # How the player search takes the phrase from the player
+  # "CHAT_ONLY" - always asks for the phrase in chat (works on every server version)
+  # "CHAT_AND_SIGN" - uses the sign editor on 1.20+ servers, chat on older ones (1.16 - 1.19)
+  search-mode: "CHAT_AND_SIGN"
   # Update Checker section
   update-checker:
     # Should the plugin check if there's new version available at the start of the server?
@@ -46,7 +50,7 @@ pages:
     # You can disable whole 'selector' thing so players will go directly to the enderchest
     # This is useful if you have only 1 enderchest or want to skip the selector menu if its ugly or something
     enabled: true
-    # here you can setup how items with type "actions" look
+    # here you can set up how items with type "actions" look
     # more about them later
     actions:
       back:

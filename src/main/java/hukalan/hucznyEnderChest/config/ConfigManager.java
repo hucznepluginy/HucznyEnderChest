@@ -16,6 +16,16 @@ import java.util.*;
 
 public class ConfigManager {
 
+    /**
+     * How the player search receives the phrase to look for ({@code settings.search-mode}).
+     */
+    public enum SearchMode {
+        /** Only the chat prompt is used - works on every server version. */
+        CHAT_ONLY,
+        /** Sign editor on servers with the 1.20+ sign API, chat prompt everywhere else. */
+        CHAT_AND_SIGN
+    }
+
     private final Plugin plugin;
 
     private long switchCooldownMs;
@@ -29,8 +39,8 @@ public class ConfigManager {
      * Replaced atomically on every {@link #load()} so async tasks (searches, permission
      * resolution) never observe a half-rebuilt collection during {@code /aec reload}.
      */
-    private volatile Set<Material> blacklist = Set.of();
-    private volatile List<String> loadWarnings = List.of();
+    private volatile Set<Material> blacklist = Collections.emptySet();
+    private volatile List<String> loadWarnings = Collections.emptyList();
 
     private boolean listenToBlock;
     private boolean metricsEnabled = true;
@@ -114,12 +124,21 @@ public class ConfigManager {
     private String msgClearOnlyConsole;
     private String msgClearUsage;
 
+    // v1.6 fields
+    private SearchMode searchMode = SearchMode.CHAT_AND_SIGN;
+    private String msgSearchPlayerChatTitle;
+    private String msgSearchPlayerChatSubtitle;
+    private String msgSearchPlayerChatActionbar;
+    private int msgSearchPlayerChatFadeIn;
+    private int msgSearchPlayerChatFadeOut;
+    private int msgSearchPlayerChatStay = 30;
+
     private volatile ActionItemConfig selectorBackFirst;
     private volatile ActionItemConfig selectorBackDefault;
     private volatile ActionItemConfig selectorNextLast;
     private volatile ActionItemConfig selectorNextDefault;
 
-    private volatile List<SelectorPageConfig> selectorPages = List.of();
+    private volatile List<SelectorPageConfig> selectorPages = Collections.emptyList();
 
     private volatile ActionItemConfig chestBackFirst;
     private volatile ActionItemConfig chestBackDefault;
@@ -132,7 +151,7 @@ public class ConfigManager {
     private String storageMid;
     private String storageEmpty;
 
-    private volatile Map<Integer, EnderChestConfig> chestConfigs = Map.of();
+    private volatile Map<Integer, EnderChestConfig> chestConfigs = Collections.emptyMap();
     private volatile int maxChestId = 1;
     private volatile int firstChestId = 1;
 
@@ -172,6 +191,14 @@ public class ConfigManager {
         this.commandPriority = parseEventPriority(config.getString("settings.command-priority", "HIGHEST"));
         this.langFileName = config.getString("settings.lang", "en.yml");
 
+        // v1.6: player search input (sign editor or chat prompt)
+        String rawSearchMode = config.getString("settings.search-mode", "CHAT_AND_SIGN");
+        this.searchMode = parseSearchMode(rawSearchMode);
+        if (!isKnownSearchMode(rawSearchMode)) {
+            warnings.add("settings.search-mode: unknown value '" + rawSearchMode
+                    + "' (expected CHAT_ONLY or CHAT_AND_SIGN, using " + SearchMode.CHAT_AND_SIGN + ")");
+        }
+
         // v1.2: update checker settings
         this.updateCheckerEnabled = config.getBoolean("settings.update-checker.check-startup", true);
         this.updateCheckerNotify = config.getBoolean("settings.update-checker.notify", true);
@@ -185,7 +212,7 @@ public class ConfigManager {
         // Load GUI config
         warnings.addAll(loadPages(config));
 
-        this.loadWarnings = List.copyOf(warnings);
+        this.loadWarnings = Collections.unmodifiableList(new ArrayList<>(warnings));
         logWarnings();
     }
 
@@ -326,7 +353,7 @@ public class ConfigManager {
         // v1.3: search messages
         List<String> signLines = lang.getStringList("messages.search.player.sign");
         if (signLines.isEmpty()) {
-            signLines = List.of("", "^^^^^^^^", "Enter phrase", "To search");
+            signLines = Collections.unmodifiableList(Arrays.asList("", "^^^^^^^^", "Enter phrase", "To search"));
         }
         this.msgSearchPlayerSign = signLines;
         this.msgSearchPlayerNotFound = lang.getString("messages.search.player.not-found", "§8» §7No items were found with that name.");
@@ -344,6 +371,14 @@ public class ConfigManager {
         this.msgSearchAdminPerPlayerPattern = lang.getString("messages.search.admin.success.per-player.pattern", "§8* §6%player%:\n%results%");
         this.msgSearchAdminPerPlayerResults = lang.getString("messages.search.admin.success.per-player.results", "§8» §e%item_name% §8| §eEnderchest: §f%enderchest_id% §eSlot§8: §f%slot% §7\n");
         this.msgSearchAdminSuccessFooter = lang.getString("messages.search.admin.success.footer", "§7");
+
+        // v1.6: chat based player search prompt (used when the sign editor is unavailable)
+        this.msgSearchPlayerChatTitle = lang.getString("messages.search.player.chat.loop.title", "§8☰ §6§lSEARCHING §8☰");
+        this.msgSearchPlayerChatSubtitle = lang.getString("messages.search.player.chat.loop.subtitle", "§7Type the phrase to search in chat...");
+        this.msgSearchPlayerChatActionbar = lang.getString("messages.search.player.chat.loop.actionbar", "");
+        this.msgSearchPlayerChatFadeIn = Math.max(0, lang.getInt("messages.search.player.chat.loop.duration.fade-in", 0));
+        this.msgSearchPlayerChatFadeOut = Math.max(0, lang.getInt("messages.search.player.chat.loop.duration.fade-out", 0));
+        this.msgSearchPlayerChatStay = Math.max(1, lang.getInt("messages.search.player.chat.loop.duration.stay", 30));
     }
 
     private void saveLangResource(String resourcePath) {
@@ -367,9 +402,10 @@ public class ConfigManager {
         if (rawPagesList != null) {
             for (int i = 0; i < rawPagesList.size(); i++) {
                 Object entry = rawPagesList.get(i);
-                if (entry instanceof Map<?, ?> pageMap) {
-                    if (pageMap.get("title") == null && pageMap.get("page") instanceof Map<?, ?> inner) {
-                        pageMap = inner;
+                if (entry instanceof Map<?, ?>) {
+                    Map<?, ?> pageMap = (Map<?, ?>) entry;
+                    if (pageMap.get("title") == null && pageMap.get("page") instanceof Map<?, ?>) {
+                        pageMap = (Map<?, ?>) pageMap.get("page");
                     }
                     String path = "pages.selector.pages[" + i + "]";
                     String title = pageMap.get("title") != null ? pageMap.get("title").toString() : "§8Enderchest Page (#" + (i + 1) + ")";
@@ -392,10 +428,11 @@ public class ConfigManager {
                     Map<Integer, Integer> enderchestSlots = new HashMap<>();
 
                     Object rawSlots = pageMap.get("slots");
-                    if (rawSlots instanceof ConfigurationSection cs) {
-                        rawSlots = cs.getValues(false);
+                    if (rawSlots instanceof ConfigurationSection) {
+                        rawSlots = ((ConfigurationSection) rawSlots).getValues(false);
                     }
-                    if (rawSlots instanceof Map<?, ?> slotsMap) {
+                    if (rawSlots instanceof Map<?, ?>) {
+                        Map<?, ?> slotsMap = (Map<?, ?>) rawSlots;
                         parseActionSlots(slotsMap.get("actions"), actionSlots);
 
                         Object rawDeco = slotsMap.get("decoration");
@@ -409,7 +446,7 @@ public class ConfigManager {
                     dropOutOfRange(actionSlots, inventorySize, path + ".slots.actions", warnings);
                     dropOutOfRange(decorationSlots, inventorySize, path + ".slots.decoration", warnings);
                     dropOutOfRange(enderchestSlots, inventorySize, path + ".slots.enderchests", warnings);
-                    dropUnsupportedActions(actionSlots, Set.of("PREVIOUS", "NEXT"), path + ".slots.actions", warnings);
+                    dropUnsupportedActions(actionSlots, new HashSet<>(Arrays.asList("PREVIOUS", "NEXT")), path + ".slots.actions", warnings);
                     for (int slot : actionSlots.keySet()) {
                         if (decorationSlots.containsKey(slot)) {
                             warnings.add(path + ": slot " + slot + " is used by both an action and a decoration (action wins)");
@@ -469,8 +506,8 @@ public class ConfigManager {
 
                 Set<Integer> itemSlots = new LinkedHashSet<>();
                 Object rawItems = sec.get("slots.items");
-                if (rawItems instanceof List<?> list) {
-                    for (Object itemObj : list) {
+                if (rawItems instanceof List<?>) {
+                    for (Object itemObj : (List<?>) rawItems) {
                         if (itemObj != null) {
                             itemSlots.addAll(RangeUtil.parseRange(itemObj.toString()));
                         }
@@ -490,7 +527,7 @@ public class ConfigManager {
 
                 dropOutOfRange(decoSlots, inventorySize, path + ".slots.decoration", warnings);
                 dropOutOfRange(actSlots, inventorySize, path + ".slots.actions", warnings);
-                dropUnsupportedActions(actSlots, Set.of("PREVIOUS", "NEXT", "MAINMENU", "SEARCH"), path + ".slots.actions", warnings);
+                dropUnsupportedActions(actSlots, new HashSet<>(Arrays.asList("PREVIOUS", "NEXT", "MAINMENU", "SEARCH")), path + ".slots.actions", warnings);
 
                 itemSlots.removeIf(slot -> {
                     if (slot == null || slot < 0 || slot >= inventorySize) {
@@ -543,7 +580,7 @@ public class ConfigManager {
             }
         }
 
-        this.selectorPages = List.copyOf(pagesLocal);
+        this.selectorPages = Collections.unmodifiableList(new ArrayList<>(pagesLocal));
         this.chestConfigs = Collections.unmodifiableMap(chestsLocal);
         this.maxChestId = chestsLocal.keySet().stream().max(Integer::compareTo).orElse(1);
         this.firstChestId = chestsLocal.isEmpty() ? 1 : chestsLocal.keySet().iterator().next();
@@ -617,6 +654,32 @@ public class ConfigManager {
         } catch (IllegalArgumentException e) {
             return EventPriority.HIGHEST;
         }
+    }
+
+    public SearchMode getSearchMode() {
+        return searchMode;
+    }
+
+    /**
+     * v1.6: parses {@code settings.search-mode}. Missing or unknown values fall back to
+     * {@link SearchMode#CHAT_AND_SIGN}, so an existing setup keeps the sign editor.
+     * Static and free of Bukkit calls so the parsing can be unit tested without a server.
+     */
+    public static SearchMode parseSearchMode(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return SearchMode.CHAT_AND_SIGN;
+        try {
+            return SearchMode.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return SearchMode.CHAT_AND_SIGN;
+        }
+    }
+
+    private static boolean isKnownSearchMode(String raw) {
+        if (raw == null) return false;
+        for (SearchMode mode : SearchMode.values()) {
+            if (mode.name().equalsIgnoreCase(raw.trim())) return true;
+        }
+        return false;
     }
 
     public String getCmdClear() {
@@ -913,6 +976,30 @@ public class ConfigManager {
         return msgSearchPlayerSuccessFooter;
     }
 
+    public String getMsgSearchPlayerChatTitle() {
+        return msgSearchPlayerChatTitle;
+    }
+
+    public String getMsgSearchPlayerChatSubtitle() {
+        return msgSearchPlayerChatSubtitle;
+    }
+
+    public String getMsgSearchPlayerChatActionbar() {
+        return msgSearchPlayerChatActionbar;
+    }
+
+    public int getMsgSearchPlayerChatFadeIn() {
+        return msgSearchPlayerChatFadeIn;
+    }
+
+    public int getMsgSearchPlayerChatFadeOut() {
+        return msgSearchPlayerChatFadeOut;
+    }
+
+    public int getMsgSearchPlayerChatStay() {
+        return msgSearchPlayerChatStay;
+    }
+
     public String getMsgSearchAdminUsage() {
         return msgSearchAdminUsage;
     }
@@ -985,23 +1072,25 @@ public class ConfigManager {
 
     public static void parseEnderchestSlots(Object rawEcs, Map<Integer, Integer> enderchestSlots) {
         if (rawEcs == null) return;
-        if (rawEcs instanceof ConfigurationSection cs) {
-            rawEcs = cs.getValues(false);
+        if (rawEcs instanceof ConfigurationSection) {
+            rawEcs = ((ConfigurationSection) rawEcs).getValues(false);
         }
 
-        if (rawEcs instanceof Map<?, ?> ecMap) {
+        if (rawEcs instanceof Map<?, ?>) {
+            Map<?, ?> ecMap = (Map<?, ?>) rawEcs;
             for (Map.Entry<?, ?> ecEntry : ecMap.entrySet()) {
                 if (ecEntry.getKey() == null || ecEntry.getValue() == null) continue;
                 parseSlotToIdPair(ecEntry.getKey().toString(), ecEntry.getValue().toString(), enderchestSlots);
             }
-        } else if (rawEcs instanceof String ecStr) {
-            parseEnderchestSlotsFromString(ecStr, enderchestSlots);
-        } else if (rawEcs instanceof List<?> ecList) {
-            for (Object item : ecList) {
-                if (item instanceof ConfigurationSection cs) {
-                    item = cs.getValues(false);
+        } else if (rawEcs instanceof String) {
+            parseEnderchestSlotsFromString((String) rawEcs, enderchestSlots);
+        } else if (rawEcs instanceof List<?>) {
+            for (Object item : (List<?>) rawEcs) {
+                if (item instanceof ConfigurationSection) {
+                    item = ((ConfigurationSection) item).getValues(false);
                 }
-                if (item instanceof Map<?, ?> itemMap) {
+                if (item instanceof Map<?, ?>) {
+                    Map<?, ?> itemMap = (Map<?, ?>) item;
                     for (Map.Entry<?, ?> ecEntry : itemMap.entrySet()) {
                         if (ecEntry.getKey() == null || ecEntry.getValue() == null) continue;
                         parseSlotToIdPair(ecEntry.getKey().toString(), ecEntry.getValue().toString(), enderchestSlots);
@@ -1043,11 +1132,12 @@ public class ConfigManager {
 
     public static void parseActionSlots(Object rawActions, Map<Integer, String> actionSlots) {
         if (rawActions == null) return;
-        if (rawActions instanceof ConfigurationSection cs) {
-            rawActions = cs.getValues(false);
+        if (rawActions instanceof ConfigurationSection) {
+            rawActions = ((ConfigurationSection) rawActions).getValues(false);
         }
 
-        if (rawActions instanceof Map<?, ?> actMap) {
+        if (rawActions instanceof Map<?, ?>) {
+            Map<?, ?> actMap = (Map<?, ?>) rawActions;
             for (Map.Entry<?, ?> entry : actMap.entrySet()) {
                 if (entry.getKey() == null || entry.getValue() == null) continue;
                 String slotStr = entry.getKey().toString();
@@ -1056,14 +1146,15 @@ public class ConfigManager {
                     actionSlots.put(slot, actType);
                 }
             }
-        } else if (rawActions instanceof String actStr) {
-            parseActionSlotsFromString(actStr, actionSlots);
-        } else if (rawActions instanceof List<?> actList) {
-            for (Object item : actList) {
-                if (item instanceof ConfigurationSection cs) {
-                    item = cs.getValues(false);
+        } else if (rawActions instanceof String) {
+            parseActionSlotsFromString((String) rawActions, actionSlots);
+        } else if (rawActions instanceof List<?>) {
+            for (Object item : (List<?>) rawActions) {
+                if (item instanceof ConfigurationSection) {
+                    item = ((ConfigurationSection) item).getValues(false);
                 }
-                if (item instanceof Map<?, ?> itemMap) {
+                if (item instanceof Map<?, ?>) {
+                    Map<?, ?> itemMap = (Map<?, ?>) item;
                     for (Map.Entry<?, ?> entry : itemMap.entrySet()) {
                         if (entry.getKey() == null || entry.getValue() == null) continue;
                         String slotStr = entry.getKey().toString();
@@ -1097,11 +1188,12 @@ public class ConfigManager {
 
     public static void parseDecorationSlots(Object rawDeco, Map<Integer, Material> decorationSlots) {
         if (rawDeco == null) return;
-        if (rawDeco instanceof ConfigurationSection cs) {
-            rawDeco = cs.getValues(false);
+        if (rawDeco instanceof ConfigurationSection) {
+            rawDeco = ((ConfigurationSection) rawDeco).getValues(false);
         }
 
-        if (rawDeco instanceof Map<?, ?> decoMap) {
+        if (rawDeco instanceof Map<?, ?>) {
+            Map<?, ?> decoMap = (Map<?, ?>) rawDeco;
             for (Map.Entry<?, ?> entry : decoMap.entrySet()) {
                 if (entry.getKey() == null || entry.getValue() == null) continue;
                 String slotStr = entry.getKey().toString();
@@ -1111,14 +1203,15 @@ public class ConfigManager {
                     decorationSlots.put(slot, mat);
                 }
             }
-        } else if (rawDeco instanceof String decoStr) {
-            parseDecorationSlotsFromString(decoStr, decorationSlots);
-        } else if (rawDeco instanceof List<?> decoList) {
-            for (Object item : decoList) {
-                if (item instanceof ConfigurationSection cs) {
-                    item = cs.getValues(false);
+        } else if (rawDeco instanceof String) {
+            parseDecorationSlotsFromString((String) rawDeco, decorationSlots);
+        } else if (rawDeco instanceof List<?>) {
+            for (Object item : (List<?>) rawDeco) {
+                if (item instanceof ConfigurationSection) {
+                    item = ((ConfigurationSection) item).getValues(false);
                 }
-                if (item instanceof Map<?, ?> itemMap) {
+                if (item instanceof Map<?, ?>) {
+                    Map<?, ?> itemMap = (Map<?, ?>) item;
                     for (Map.Entry<?, ?> entry : itemMap.entrySet()) {
                         if (entry.getKey() == null || entry.getValue() == null) continue;
                         String slotStr = entry.getKey().toString();

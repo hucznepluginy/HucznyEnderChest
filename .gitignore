@@ -1,5 +1,6 @@
 # Maven
 target/
+target-legacy/
 dependency-reduced-pom.xml
 
 # IntelliJ IDEA & VSCode

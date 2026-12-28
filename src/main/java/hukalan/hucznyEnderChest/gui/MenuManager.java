@@ -142,9 +142,11 @@ public class MenuManager {
             }
             runOnViewerThread(p, () -> {
                 InventoryHolder topHolder = p.getOpenInventory().getTopInventory().getHolder();
-                if (topHolder instanceof SelectorHolder sh && sh.getTargetUuid().equals(ownerUuid)) {
+                if (topHolder instanceof SelectorHolder
+                        && ((SelectorHolder) topHolder).getTargetUuid().equals(ownerUuid)) {
                     p.closeInventory();
-                } else if (topHolder instanceof EnderChestHolder eh && eh.getOwnerUuid().equals(ownerUuid)) {
+                } else if (topHolder instanceof EnderChestHolder
+                        && ((EnderChestHolder) topHolder).getOwnerUuid().equals(ownerUuid)) {
                     p.closeInventory();
                 }
             });
@@ -194,9 +196,10 @@ public class MenuManager {
             String key = entry.getKey();
             Inventory inv = entry.getValue();
             activeInventories.remove(key, inv);
-            if (!(inv.getHolder() instanceof EnderChestHolder holder)) {
+            if (!(inv.getHolder() instanceof EnderChestHolder)) {
                 continue;
             }
+            EnderChestHolder holder = (EnderChestHolder) inv.getHolder();
 
             List<HumanEntity> viewers = new ArrayList<>(inv.getViewers());
             if (viewers.isEmpty()) {
@@ -240,10 +243,11 @@ public class MenuManager {
      * owns that player's thread (always true on Paper/Spigot), otherwise on the viewer's region.
      */
     private void runOnViewerThread(HumanEntity viewer, Runnable task) {
-        if (!(viewer instanceof Entity entity)) {
+        if (!(viewer instanceof Entity)) {
             task.run();
             return;
         }
+        Entity entity = (Entity) viewer;
         if (SchedulerUtil.isEntityThread(entity)) {
             task.run();
             return;
@@ -289,9 +293,10 @@ public class MenuManager {
 
         int saved = 0;
         for (Inventory inv : toClose) {
-            if (!(inv.getHolder() instanceof EnderChestHolder holder)) {
+            if (!(inv.getHolder() instanceof EnderChestHolder)) {
                 continue;
             }
+            EnderChestHolder holder = (EnderChestHolder) inv.getHolder();
             ItemStack[] snapshot;
             try {
                 snapshot = EnderChestHolder.snapshotContents(holder, inv);
@@ -419,14 +424,14 @@ public class MenuManager {
                             if (clampedPage == 0) {
                                 inv.setItem(slot, configManager.getSelectorBackFirst().createItemStack(null));
                             } else {
-                                Map<String, String> p = Map.of("%previous%", String.valueOf(clampedPage));
+                                Map<String, String> p = Collections.singletonMap("%previous%", String.valueOf(clampedPage));
                                 inv.setItem(slot, configManager.getSelectorBackDefault().createItemStack(p));
                             }
                         } else if ("NEXT".equalsIgnoreCase(actType)) {
                             if (clampedPage >= pages.size() - 1) {
                                 inv.setItem(slot, configManager.getSelectorNextLast().createItemStack(null));
                             } else {
-                                Map<String, String> p = Map.of("%next%", String.valueOf(clampedPage + 2));
+                                Map<String, String> p = Collections.singletonMap("%next%", String.valueOf(clampedPage + 2));
                                 inv.setItem(slot, configManager.getSelectorNextDefault().createItemStack(p));
                             }
                         }
@@ -660,14 +665,14 @@ public class MenuManager {
                             if (chestId <= 1) {
                                 inv.setItem(slot, configManager.getChestBackFirst().createItemStack(null));
                             } else {
-                                Map<String, String> p = Map.of("%previous%", String.valueOf(chestId - 1));
+                                Map<String, String> p = Collections.singletonMap("%previous%", String.valueOf(chestId - 1));
                                 inv.setItem(slot, configManager.getChestBackDefault().createItemStack(p));
                             }
                         } else if ("next".equalsIgnoreCase(act)) {
                             if (chestId >= configManager.getMaxChestId()) {
                                 inv.setItem(slot, configManager.getChestNextLast().createItemStack(null));
                             } else {
-                                Map<String, String> p = Map.of("%next%", String.valueOf(chestId + 1));
+                                Map<String, String> p = Collections.singletonMap("%next%", String.valueOf(chestId + 1));
                                 inv.setItem(slot, configManager.getChestNextDefault().createItemStack(p));
                             }
                         } else if ("mainmenu".equalsIgnoreCase(act)) {
@@ -850,7 +855,7 @@ public class MenuManager {
         if (cached != null && cached.isFresh()) {
             return cached.permissions();
         }
-        Map<String, Boolean> snapshot = Map.copyOf(resolvePermissionsUncached(targetUuid));
+        Map<String, Boolean> snapshot = Collections.unmodifiableMap(new HashMap<>(resolvePermissionsUncached(targetUuid)));
         if (permissionCache.size() >= PERMISSION_CACHE_MAX_ENTRIES) {
             permissionCache.entrySet().removeIf(entry -> !entry.getValue().isFresh());
         }
@@ -902,7 +907,7 @@ public class MenuManager {
             if (user != null) {
                 Object cachedData = user.getClass().getMethod("getCachedData").invoke(user);
                 Object permData = cachedData.getClass().getMethod("getPermissionData").invoke(cachedData);
-                var checkMethod = permData.getClass().getMethod("checkPermission", String.class);
+                java.lang.reflect.Method checkMethod = permData.getClass().getMethod("checkPermission", String.class);
                 for (String node : nodes) {
                     Object triState = checkMethod.invoke(permData, node);
                     boolean val = (boolean) triState.getClass().getMethod("asBoolean").invoke(triState);
@@ -956,7 +961,19 @@ public class MenuManager {
     /**
      * Represents a cached permission snapshot for an offline player.
      */
-    private record CachedPermissions(Map<String, Boolean> permissions, long timestamp) {
+    private static final class CachedPermissions {
+        private final Map<String, Boolean> permissions;
+        private final long timestamp;
+
+        private CachedPermissions(Map<String, Boolean> permissions, long timestamp) {
+            this.permissions = permissions;
+            this.timestamp = timestamp;
+        }
+
+        Map<String, Boolean> permissions() {
+            return permissions;
+        }
+
         boolean isFresh() {
             return System.currentTimeMillis() - timestamp < PERMISSION_CACHE_TTL_MS;
         }
